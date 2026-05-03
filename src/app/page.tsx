@@ -54,11 +54,7 @@ export default function Landing() {
         </div>
 
         <p className="text-xs text-zinc-600">
-          Built with Gemini Live · ADK · PartyKit · integrating{" "}
-          <a href="https://vaani-gold.vercel.app" className="underline hover:text-amber-400" target="_blank" rel="noreferrer">
-            Vaani
-          </a>{" "}
-          for ISL · solo by Arun AK
+          Built with Gemini Live · ADK · PartyKit · ISL signing avatar · solo by Arun AK
         </p>
       </div>
     </main>

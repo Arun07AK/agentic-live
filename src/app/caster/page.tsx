@@ -416,11 +416,8 @@ export default function CasterPage() {
       {/* Right: Vaani avatar + QR */}
       <aside className="col-span-12 lg:col-span-5 space-y-3">
         <div className="border border-zinc-800 rounded-xl p-3 bg-zinc-950">
-          <div className="text-xs text-zinc-500 mb-2 flex justify-between">
-            <span>VAANI · ISL avatar (signing live)</span>
-            <a href="https://vaani-gold.vercel.app" target="_blank" rel="noreferrer" className="text-amber-400 underline">
-              vaani →
-            </a>
+          <div className="text-xs text-zinc-500 mb-2">
+            ISL avatar (signing live)
           </div>
           <iframe
             ref={vaaniIframeRef}
