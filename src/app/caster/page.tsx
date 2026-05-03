@@ -3,10 +3,16 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import usePartySocket from "partysocket/react";
 import { QRCodeSVG } from "qrcode.react";
-import { useWebcam } from "@/hooks/use-webcam";
+import { useCamera } from "@/hooks/use-camera";
 import { useScreenCapture } from "@/hooks/use-screen-capture";
 import { useLiveSession } from "@/lib/gemini/use-live-session";
-import { visionPrompt, PERSONA_LABELS, type Persona } from "@/lib/agents/prompts";
+import {
+  visionPrompt,
+  PERSONA_LABELS,
+  MODE_LABELS,
+  type Persona,
+  type Mode,
+} from "@/lib/agents/prompts";
 import {
   runStatAgent,
   runDirectorAgent,
@@ -35,11 +41,13 @@ export default function CasterPage() {
   const apiKey = process.env.NEXT_PUBLIC_GEMINI_API_KEY ?? "";
   const [room, setRoom] = useState("ipl-room");
   const [persona, setPersona] = useState<Persona>("bhogle");
-  const [source, setSource] = useState<"webcam" | "screen">("webcam");
+  const [mode, setMode] = useState<Mode>("screen");
+  const [source, setSource] = useState<"camera" | "screen">("camera");
   const [agentLogs, setAgentLogs] = useState<Record<string, AgentLog>>({});
   const [reactions, setReactions] = useState<{ emoji: string; ts: number }[]>([]);
   const [scoreboard, setScoreboard] = useState<StatJSON | null>(null);
   const [vaaniReady, setVaaniReady] = useState(false);
+  const [shareToast, setShareToast] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -48,9 +56,9 @@ export default function CasterPage() {
   const lastVaaniTs = useRef(0);
   const visionDraftRef = useRef("");
 
-  const webcam = useWebcam();
+  const camera = useCamera();
   const screen = useScreenCapture();
-  const stream = source === "webcam" ? webcam.stream : screen.stream;
+  const stream = source === "camera" ? camera.stream : screen.stream;
 
   const log = useCallback((agent: string, status: AgentLog["status"], output: string) => {
     setAgentLogs((prev) => ({ ...prev, [agent]: { agent, ts: Date.now(), status, output } }));
@@ -156,7 +164,7 @@ export default function CasterPage() {
 
   const live = useLiveSession({
     apiKey,
-    systemInstruction: visionPrompt(persona),
+    systemInstruction: visionPrompt(persona, mode),
     voice: "Puck",
     onTranscript: onVisionTranscript,
   });
@@ -186,37 +194,62 @@ export default function CasterPage() {
       if (b64) live.sendFrame(b64);
     }, FRAME_INTERVAL_MS);
 
-    const tickStat = setInterval(async () => {
-      const b64 = captureFrame();
-      if (!b64) return;
-      log("Stat", "wait", "OCR scoreboard...");
-      try {
-        const stat = await runStatAgent(apiKey, b64);
-        setScoreboard(stat);
-        log("Stat", "ok", stat.score ?? `confidence ${stat.confidence}`);
-      } catch (e) {
-        log("Stat", "err", String(e).slice(0, 60));
-      }
-    }, STAT_INTERVAL_MS);
+    // Stadium mode skips OCR — there's no broadcast scoreboard in the field of view.
+    const tickStat =
+      mode === "stadium"
+        ? null
+        : setInterval(async () => {
+            const b64 = captureFrame();
+            if (!b64) return;
+            log("Stat", "wait", "OCR scoreboard...");
+            try {
+              const stat = await runStatAgent(apiKey, b64);
+              setScoreboard(stat);
+              log("Stat", "ok", stat.score ?? `confidence ${stat.confidence}`);
+            } catch (e) {
+              log("Stat", "err", String(e).slice(0, 60));
+            }
+          }, STAT_INTERVAL_MS);
+    if (mode === "stadium") log("Stat", "ok", "stadium mode — OCR off");
 
     return () => {
       clearInterval(tickVision);
-      clearInterval(tickStat);
+      if (tickStat) clearInterval(tickStat);
     };
-  }, [stream, live.state, live.sendFrame, apiKey, log]);
+  }, [stream, live.state, live.sendFrame, apiKey, log, mode]);
 
   const handleStart = async () => {
-    if (source === "webcam") await webcam.start();
+    if (source === "camera") await camera.start("environment");
     else await screen.start();
     await live.connect();
   };
 
   const handleStop = () => {
     live.disconnect();
-    webcam.stop();
+    camera.stop();
     screen.stop();
     stopSpeaking();
     resetVaani(vaaniIframeRef.current);
+  };
+
+  const handleShare = async () => {
+    if (!viewerUrl) return;
+    const payload = {
+      title: "AGENTIC.LIVE — join the booth",
+      text: `Join my AI cricket commentary watch party — pick your language, react with emojis.`,
+      url: viewerUrl,
+    };
+    if (navigator.share) {
+      try {
+        await navigator.share(payload);
+      } catch {
+        /* user cancelled */
+      }
+    } else {
+      await navigator.clipboard.writeText(viewerUrl);
+      setShareToast(true);
+      setTimeout(() => setShareToast(false), 1800);
+    }
   };
 
   const switchPersona = async (p: Persona) => {
@@ -272,14 +305,33 @@ export default function CasterPage() {
               Stop
             </button>
           )}
+          {source === "camera" && stream && (
+            <button
+              onClick={() => camera.flip()}
+              className="bg-zinc-800 px-3 py-2 rounded text-sm"
+              title="Flip camera"
+            >
+              ↻ {camera.facing === "environment" ? "Back" : "Front"}
+            </button>
+          )}
           <select
             value={source}
-            onChange={(e) => setSource(e.target.value as "webcam" | "screen")}
+            onChange={(e) => setSource(e.target.value as "camera" | "screen")}
             disabled={!!stream}
             className="bg-zinc-900 border border-zinc-800 rounded px-3"
           >
-            <option value="webcam">Webcam (point at TV)</option>
-            <option value="screen">Screen capture</option>
+            <option value="camera">📷 Camera (phone or laptop)</option>
+            <option value="screen">🖥️ Screen capture</option>
+          </select>
+          <select
+            value={mode}
+            onChange={(e) => setMode(e.target.value as Mode)}
+            className="bg-zinc-900 border border-zinc-800 rounded px-3"
+            title="What is the camera looking at?"
+          >
+            {Object.entries(MODE_LABELS).map(([k, v]) => (
+              <option key={k} value={k}>{v}</option>
+            ))}
           </select>
           <select
             value={persona}
@@ -293,9 +345,22 @@ export default function CasterPage() {
           <input
             value={room}
             onChange={(e) => setRoom(e.target.value)}
-            className="bg-zinc-900 border border-zinc-800 rounded px-3 py-2 text-sm"
+            className="bg-zinc-900 border border-zinc-800 rounded px-3 py-2 text-sm w-32"
             placeholder="room"
           />
+          <button
+            onClick={handleShare}
+            disabled={!viewerUrl}
+            className="bg-white text-black font-bold px-4 py-2 rounded-xl disabled:opacity-30 relative"
+            title="Share the viewer URL with friends"
+          >
+            🔗 Share invite
+            {shareToast && (
+              <span className="absolute -top-8 left-1/2 -translate-x-1/2 bg-green-600 text-white text-xs px-2 py-1 rounded whitespace-nowrap">
+                Copied!
+              </span>
+            )}
+          </button>
         </div>
 
         {/* Agent dashboard */}

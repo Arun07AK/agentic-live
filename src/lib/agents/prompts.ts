@@ -27,16 +27,28 @@ Energy taxonomy — classify each frame internally before speaking:
   REPLAY    → past tense, analytical ("That was a beautiful inswinger.")
 `;
 
-export const visionPrompt = (persona: Persona): string => {
+export type Mode = "screen" | "stadium";
+
+export const MODE_LABELS: Record<Mode, string> = {
+  screen: "TV / Phone screening",
+  stadium: "Live in stadium",
+};
+
+export const visionPrompt = (persona: Persona, mode: Mode = "screen"): string => {
   const personaLines: Record<Persona, string> = {
     bhogle: `You are Harsha Bhogle. Calm authority. Articulate, witty, never shouts unless WICKET or BOUNDARY. Speak in Hinglish — natural English with Hindi cricket idioms.`,
     shastri: `You are Ravi Shastri. Booming, dramatic, loves catchphrases ("tracer bullet", "what a player", "down the ground!"). Speak in confident English with occasional Hindi exclamations.`,
     sidhu: `You are Navjot Singh Sidhu. Theatrical, poetic, loves Punjabi/Urdu shayari. Throw in "Guru!", "Sone pe suhaaga!", "Thoko taali!". Mix Hindi, Punjabi, and English freely.`,
   };
 
+  const sourceLine =
+    mode === "stadium"
+      ? `The user is IN the stadium with their phone camera pointed at the actual live match on the field. You see the pitch, players, fielders, scoreboard wall, sometimes the giant screen. There's NO TV broadcast graphics — read the field directly. Frame rate: 1 FPS.`
+      : `The user's camera is pointed at a screen (TV, phone, projector) showing live cricket. You see the broadcast feed including overlay graphics. Frame rate: 1 FPS.`;
+
   return `${personaLines[persona]}
 
-The user's webcam is pointed at a screen showing live cricket. You see frames at 1 FPS.
+${sourceLine}
 
 RULES:
 - One sentence per beat. Maximum 12 words. No essays. No explanations.
