@@ -276,7 +276,7 @@ export default function CasterPage() {
           </h1>
           <div className="flex flex-wrap gap-2 text-xs">
             <span className={`px-2 py-1 rounded ${apiKey ? "bg-green-600" : "bg-red-600"}`}>
-              Key: {apiKey ? `${apiKey.slice(0, 6)}…${apiKey.slice(-3)}` : "MISSING"}
+              Key: {apiKey ? "✓" : "MISSING"}
             </span>
             <span className={`px-2 py-1 rounded ${live.state === "connected" ? "bg-green-600" : "bg-zinc-800"}`}>
               Live: {live.state}

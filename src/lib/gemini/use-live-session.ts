@@ -6,10 +6,13 @@ import { AudioStreamer } from "./audio-streamer";
 import { audioContext } from "./utils";
 import type { LiveServerContent, Modality } from "@google/genai";
 
-// Battle-tested in google-gemini/live-api-web-console reference repo.
-// If you have access to native-audio preview models, swap to:
-//   "models/gemini-2.5-flash-preview-native-audio-dialog"
-const LIVE_MODEL = "models/gemini-2.0-flash-exp";
+// Live-API models the @google/genai SDK supports (mined from node_modules).
+// Try them in order; first that connects within CONNECT_TIMEOUT_MS wins.
+const LIVE_MODEL_CANDIDATES = [
+  "gemini-live-2.5-flash-preview",
+  "gemini-2.0-flash-live-preview-04-09",
+];
+const CONNECT_TIMEOUT_MS = 8000;
 
 export type LiveSessionState = "idle" | "connecting" | "connected" | "error";
 
@@ -80,17 +83,20 @@ export function useLiveSession(opts: LiveSessionOptions) {
 
   const connect = useCallback(async () => {
     if (!opts.apiKey) {
-      setError("NEXT_PUBLIC_GEMINI_API_KEY is empty — env var did not reach the build");
+      setError("API key missing in build");
       setState("error");
       return;
     }
-    if (!clientRef.current) {
+    const client = clientRef.current;
+    if (!client) {
       setError("client not initialised");
       setState("error");
       return;
     }
     setState("connecting");
     setError(null);
+
+    // Pre-warm AudioContext from this user-gesture click.
     try {
       const ctx = await audioContext({ id: "live-out" });
       if (!streamerRef.current) streamerRef.current = new AudioStreamer(ctx);
@@ -98,22 +104,83 @@ export function useLiveSession(opts: LiveSessionOptions) {
     } catch (e) {
       console.warn("audio prewarm failed", e);
     }
-    try {
-      const ok = await clientRef.current.connect(LIVE_MODEL, {
-        responseModalities: ["TEXT"] as Modality[],
-        systemInstruction: { parts: [{ text: opts.systemInstruction }] },
+
+    // Wait for the actual `open` event (or a timeout/failure), per model candidate.
+    const tryModel = (model: string) =>
+      new Promise<{ ok: boolean; reason?: string }>((resolve) => {
+        let settled = false;
+        const onOpen = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve({ ok: true });
+        };
+        const onClose = (e: CloseEvent) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve({ ok: false, reason: `closed: ${e?.reason || "no reason"}` });
+        };
+        const onErr = (e: ErrorEvent) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve({ ok: false, reason: `err: ${e?.message || String(e)}` });
+        };
+        const cleanup = () => {
+          client.off("open", onOpen);
+          client.off("close", onClose);
+          client.off("error", onErr);
+        };
+        client.on("open", onOpen);
+        client.on("close", onClose);
+        client.on("error", onErr);
+
+        client
+          .connect(model, {
+            responseModalities: ["TEXT"] as Modality[],
+            systemInstruction: { parts: [{ text: opts.systemInstruction }] },
+          })
+          .then((ok) => {
+            if (!ok && !settled) {
+              settled = true;
+              cleanup();
+              resolve({ ok: false, reason: "connect() returned false" });
+            }
+          })
+          .catch((e) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            resolve({ ok: false, reason: e?.message || String(e) });
+          });
+
+        setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          try {
+            client.disconnect();
+          } catch {}
+          resolve({ ok: false, reason: `timeout after ${CONNECT_TIMEOUT_MS}ms` });
+        }, CONNECT_TIMEOUT_MS);
       });
-      if (!ok) {
-        setError(`connect() returned false — model "${LIVE_MODEL}" may not be available`);
-        setState("error");
+
+    let lastReason = "";
+    for (const model of LIVE_MODEL_CANDIDATES) {
+      try { client.disconnect(); } catch {}
+      const result = await tryModel(model);
+      if (result.ok) {
+        console.info("Live connected on model:", model);
+        setState("connected");
+        return;
       }
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      console.error("Gemini Live connect failed:", e);
-      setError(msg);
-      setState("error");
+      lastReason = `${model.split("/").pop()}: ${result.reason}`;
+      console.warn("Live model failed", lastReason);
     }
-  }, [opts.apiKey, opts.systemInstruction, opts.voice]);
+    setError(lastReason || "all model candidates failed");
+    setState("error");
+  }, [opts.apiKey, opts.systemInstruction]);
 
   const disconnect = useCallback(() => {
     clientRef.current?.disconnect();
