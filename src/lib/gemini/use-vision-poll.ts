@@ -8,9 +8,8 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import { GoogleGenAI } from "@google/genai";
 
 const VISION_MODEL = "gemini-2.5-flash";
-// Free tier ~10 req/min total. Vision @ 8s = 7.5/min leaves headroom for
-// Director (~3/min) + Stat (1/min during play). Translator runs on-demand only.
-const VISION_INTERVAL_MS = 8000;
+// Paid tier: 2000 req/min on Flash. 3s cadence = 20/min — comfortable.
+const VISION_INTERVAL_MS = 3000;
 
 export type VisionPollState = "idle" | "running" | "error";
 

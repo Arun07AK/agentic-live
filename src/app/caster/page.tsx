@@ -27,12 +27,12 @@ import { speak, stopSpeaking } from "@/lib/audio/tts";
 const PARTY_HOST =
   process.env.NEXT_PUBLIC_PARTYKIT_HOST ?? "127.0.0.1:1999";
 const FRAME_INTERVAL_MS = 1000; // 1 FPS to Gemini Live
-// Free Gemini tier ~10 req/min. Stat is by far the heaviest (image OCR), so
-// we run it sparingly. Vision tick (8s) drives the dashboard cadence.
-const STAT_INTERVAL_MS = 30000;
-// English ships baked-in; viewers receive original (Hinglish) by default and
-// can toggle Hindi on their phone (translation runs on demand only there).
+// Paid Gemini tier: 2000 req/min. Tightened for liveness.
+const STAT_INTERVAL_MS = 8000;
 const PRIMARY_BROADCAST_LANG = "hinglish";
+// Languages the caster pre-translates and broadcasts on the room channel.
+// Viewers still translate on-demand for any language not in this list.
+const BROADCAST_LANGUAGES = ["english", "hindi", "tamil"] as const;
 
 type AgentLog = {
   agent: string;
@@ -130,7 +130,7 @@ export default function CasterPage() {
       // Speak it via browser TTS (matches the persona)
       speak(finalLine, persona);
 
-      // Broadcast original line — viewer page handles per-device translation
+      // Broadcast original Hinglish line first — instant captions
       socket.send(
         JSON.stringify({
           type: "commentary",
@@ -141,9 +141,25 @@ export default function CasterPage() {
         })
       );
 
-      // Vaani ISL bridge — throttle to 1 per 6s (frees API quota for Vision)
+      // Pre-translate to broadcast languages in parallel — viewer phones
+      // tuned to those langs get them with no per-viewer latency.
+      BROADCAST_LANGUAGES.forEach((lang) => {
+        runTranslatorAgent(apiKey, finalLine, lang)
+          .then((translated) => {
+            if (!translated) return;
+            socket.send(
+              JSON.stringify({ type: "commentary", text: translated, lang, ts: Date.now() })
+            );
+          })
+          .catch(() => {
+            /* viewer-side fallback handles failures */
+          });
+      });
+      log("Translator", "ok", `${BROADCAST_LANGUAGES.length} langs broadcasting`);
+
+      // Vaani ISL bridge — throttle to 1 per 3s
       const now = Date.now();
-      if (vaaniReady && now - lastVaaniTs.current >= 6000) {
+      if (vaaniReady && now - lastVaaniTs.current >= 3000) {
         lastVaaniTs.current = now;
         try {
           const isl = await runTranslatorAgent(apiKey, finalLine, "ISL");
