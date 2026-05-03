@@ -8,7 +8,9 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import { GoogleGenAI } from "@google/genai";
 
 const VISION_MODEL = "gemini-2.5-flash";
-const VISION_INTERVAL_MS = 5000;
+// Free tier ~10 req/min total. Vision @ 8s = 7.5/min leaves headroom for
+// Director (~3/min) + Stat (1/min during play). Translator runs on-demand only.
+const VISION_INTERVAL_MS = 8000;
 
 export type VisionPollState = "idle" | "running" | "error";
 
@@ -68,7 +70,16 @@ export function useVisionPoll(opts: VisionPollOptions) {
         optsRef.current.onCommentary(text);
       }
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const raw = e instanceof Error ? e.message : String(e);
+      // Pretty-print common failures
+      let msg = raw;
+      if (raw.includes('"code":429') || raw.includes("RESOURCE_EXHAUSTED")) {
+        msg = "Rate limit — slowing down (free tier ~10 req/min)";
+      } else if (raw.includes('"code":400') || raw.includes("INVALID_ARGUMENT")) {
+        msg = "Bad request to Gemini — check API key";
+      } else if (raw.includes("network") || raw.includes("fetch")) {
+        msg = "Network error";
+      }
       console.error("vision poll error:", e);
       setError(msg);
       optsRef.current.onError?.(msg);

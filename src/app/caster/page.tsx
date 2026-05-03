@@ -27,8 +27,12 @@ import { speak, stopSpeaking } from "@/lib/audio/tts";
 const PARTY_HOST =
   process.env.NEXT_PUBLIC_PARTYKIT_HOST ?? "127.0.0.1:1999";
 const FRAME_INTERVAL_MS = 1000; // 1 FPS to Gemini Live
-const STAT_INTERVAL_MS = 8000;
-const VIEWER_LANGS = ["english", "hindi", "tamil", "bengali"];
+// Free Gemini tier ~10 req/min. Stat is by far the heaviest (image OCR), so
+// we run it sparingly. Vision tick (8s) drives the dashboard cadence.
+const STAT_INTERVAL_MS = 30000;
+// English ships baked-in; viewers receive original (Hinglish) by default and
+// can toggle Hindi on their phone (translation runs on demand only there).
+const PRIMARY_BROADCAST_LANG = "hinglish";
 
 type AgentLog = {
   agent: string;
@@ -126,37 +130,28 @@ export default function CasterPage() {
       // Speak it via browser TTS (matches the persona)
       speak(finalLine, persona);
 
-      // Broadcast to room (default = English caption)
+      // Broadcast original line — viewer page handles per-device translation
       socket.send(
         JSON.stringify({
           type: "commentary",
           text: finalLine,
-          lang: "english",
+          lang: PRIMARY_BROADCAST_LANG,
           tag: director.tag,
           ts: Date.now(),
         })
       );
 
-      // Per-language fan-out via Translator
-      VIEWER_LANGS.forEach(async (lang) => {
-        if (lang === "english") return;
-        try {
-          const translated = await runTranslatorAgent(apiKey, finalLine, lang);
-          socket.send(
-            JSON.stringify({ type: "commentary", text: translated, lang, ts: Date.now() })
-          );
-        } catch {}
-      });
-
-      // Vaani ISL bridge — throttle to 1 per 3s
+      // Vaani ISL bridge — throttle to 1 per 6s (frees API quota for Vision)
       const now = Date.now();
-      if (vaaniReady && now - lastVaaniTs.current >= 3000) {
+      if (vaaniReady && now - lastVaaniTs.current >= 6000) {
         lastVaaniTs.current = now;
         try {
           const isl = await runTranslatorAgent(apiKey, finalLine, "ISL");
           log("Translator", "ok", `ISL: ${isl}`);
           signWithVaani(vaaniIframeRef.current, isl);
-        } catch {}
+        } catch {
+          /* swallow translator errors */
+        }
       }
     },
     [apiKey, reactions, scoreboard, socket, vaaniReady, log, persona]
