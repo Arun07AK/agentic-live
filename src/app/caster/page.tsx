@@ -339,7 +339,7 @@ export default function CasterPage() {
           <div className="text-xs text-zinc-500 mb-2 flex justify-between">
             <span>VAANI · ISL avatar (signing live)</span>
             <a href="https://vaani-gold.vercel.app" target="_blank" rel="noreferrer" className="text-amber-400 underline">
-              prior IP →
+              vaani →
             </a>
           </div>
           <iframe
