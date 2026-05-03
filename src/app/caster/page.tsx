@@ -55,7 +55,10 @@ export default function CasterPage() {
   const [isSpeaking, setIsSpeaking] = useState(false);
 
   useEffect(() => {
-    return onSpeechStateChange(setIsSpeaking);
+    const off = onSpeechStateChange(setIsSpeaking);
+    return () => {
+      off();
+    };
   }, []);
 
   const videoRef = useRef<HTMLVideoElement>(null);
