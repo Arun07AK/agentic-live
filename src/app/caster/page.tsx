@@ -16,6 +16,7 @@ import {
   type DirectorJSON,
 } from "@/lib/agents/sidecar";
 import { VAANI_EMBED_URL, signWithVaani, onVaaniReady, resetVaani } from "@/lib/vaani/bridge";
+import { speak, stopSpeaking } from "@/lib/audio/tts";
 
 const PARTY_HOST =
   process.env.NEXT_PUBLIC_PARTYKIT_HOST ?? "127.0.0.1:1999";
@@ -114,6 +115,9 @@ export default function CasterPage() {
       lastDirectorTs.current = Date.now();
       const finalLine = director.line || draft;
 
+      // Speak it via browser TTS (matches the persona)
+      speak(finalLine, persona);
+
       // Broadcast to room (default = English caption)
       socket.send(
         JSON.stringify({
@@ -147,7 +151,7 @@ export default function CasterPage() {
         } catch {}
       }
     },
-    [apiKey, reactions, scoreboard, socket, vaaniReady, log]
+    [apiKey, reactions, scoreboard, socket, vaaniReady, log, persona]
   );
 
   const live = useLiveSession({
@@ -211,6 +215,7 @@ export default function CasterPage() {
     live.disconnect();
     webcam.stop();
     screen.stop();
+    stopSpeaking();
     resetVaani(vaaniIframeRef.current);
   };
 
@@ -223,8 +228,10 @@ export default function CasterPage() {
   };
 
   const recentReactionCount = reactions.filter((r) => Date.now() - r.ts < 5000).length;
-  const viewerUrl =
-    typeof window !== "undefined" ? `${window.location.origin}/viewer/${room}` : "";
+  const [viewerUrl, setViewerUrl] = useState("");
+  useEffect(() => {
+    setViewerUrl(`${window.location.origin}/viewer/${room}`);
+  }, [room]);
 
   return (
     <main className="min-h-screen bg-black text-white font-mono p-4 grid grid-cols-12 gap-4">

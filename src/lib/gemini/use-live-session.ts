@@ -6,7 +6,10 @@ import { AudioStreamer } from "./audio-streamer";
 import { audioContext } from "./utils";
 import type { LiveServerContent, Modality } from "@google/genai";
 
-const LIVE_MODEL = "gemini-2.5-flash-native-audio-preview-09-2025";
+// Battle-tested in google-gemini/live-api-web-console reference repo.
+// If you have access to native-audio preview models, swap to:
+//   "models/gemini-2.5-flash-preview-native-audio-dialog"
+const LIVE_MODEL = "models/gemini-2.0-flash-exp";
 
 export type LiveSessionState = "idle" | "connecting" | "connected" | "error";
 
@@ -48,9 +51,16 @@ export function useLiveSession(opts: LiveSessionOptions) {
     });
 
     client.on("content", (content: LiveServerContent) => {
-      const out = content?.outputTranscription?.text;
-      if (out) {
-        transcriptBufferRef.current += out;
+      // Two paths: direct outputTranscription (native-audio models) OR text parts in modelTurn.
+      const fromTranscription = (content as unknown as { outputTranscription?: { text?: string } })
+        ?.outputTranscription?.text;
+      const fromTextParts = content?.modelTurn?.parts
+        ?.map((p) => p.text ?? "")
+        .filter(Boolean)
+        .join("");
+      const chunk = fromTranscription || fromTextParts;
+      if (chunk) {
+        transcriptBufferRef.current += chunk;
         opts.onTranscript?.(transcriptBufferRef.current, false);
       }
     });
@@ -72,15 +82,20 @@ export function useLiveSession(opts: LiveSessionOptions) {
     if (!clientRef.current) return;
     setState("connecting");
     setError(null);
+    // Pre-warm AudioContext from this user-gesture click so playback isn't blocked.
+    try {
+      const ctx = await audioContext({ id: "live-out" });
+      if (!streamerRef.current) streamerRef.current = new AudioStreamer(ctx);
+      await streamerRef.current.resume();
+    } catch (e) {
+      console.warn("audio prewarm failed", e);
+    }
+    // TEXT output (not AUDIO) — we want commentary text we can route through
+    // Director/Translator/Vaani. Audio playback happens via browser SpeechSynthesis
+    // downstream, which is free, instant, and supports per-persona voice selection.
     await clientRef.current.connect(LIVE_MODEL, {
-      responseModalities: ["AUDIO"] as Modality[],
+      responseModalities: ["TEXT"] as Modality[],
       systemInstruction: { parts: [{ text: opts.systemInstruction }] },
-      speechConfig: {
-        voiceConfig: {
-          prebuiltVoiceConfig: { voiceName: opts.voice ?? "Puck" },
-        },
-      },
-      outputAudioTranscription: {},
     });
   }, [opts.systemInstruction, opts.voice]);
 

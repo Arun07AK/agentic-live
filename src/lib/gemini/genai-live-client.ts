@@ -200,6 +200,11 @@ export class GenAILiveClient extends EventEmitter<LiveClientEventTypes> {
         this.emit("interrupted");
         return;
       }
+      // Surface output audio transcription chunks (only present on models
+      // that support outputAudioTranscription config — e.g. native-audio dialog).
+      if ("outputTranscription" in serverContent && serverContent.outputTranscription?.text) {
+        this.emit("content", { outputTranscription: serverContent.outputTranscription } as unknown as LiveServerContent);
+      }
       if ("turnComplete" in serverContent) {
         this.log("server.content", "turnComplete");
         this.emit("turncomplete");
