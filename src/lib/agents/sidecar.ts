@@ -121,3 +121,41 @@ export async function runTranslatorAgent(
   });
   return (result.text ?? "").trim();
 }
+
+const ISL_AUDIO_PROMPT = `You receive an audio chunk of live cricket commentary (any language).
+
+Step 1: Transcribe what was said.
+Step 2: Convert the meaning into a simplified Indian Sign Language gloss.
+
+ISL gloss rules:
+- ALL CAPS
+- Subject-Object-Verb order
+- Drop articles (a, an, the) and helping verbs (is, was, has)
+- Keep cricket nouns (FOUR, SIX, WICKET, YORKER, BOWLER, BATTER, OUT, RUNS)
+- Maximum 6 words per sentence
+
+Output ONLY the gloss text. No JSON, no quotes, no transcription, no explanation.
+
+If the audio contains no speech / only noise / cannot be understood, output exactly: SILENCE`;
+
+/** Audio → ISL gloss in one Gemini call. */
+export async function runAudioToISL(
+  apiKey: string,
+  base64Audio: string,
+  mimeType: string
+): Promise<string> {
+  const ai = client(apiKey);
+  const result = await ai.models.generateContent({
+    model: FLASH_MODEL,
+    config: { systemInstruction: ISL_AUDIO_PROMPT, temperature: 0.2 },
+    contents: [
+      {
+        role: "user",
+        parts: [{ inlineData: { mimeType, data: base64Audio } }],
+      },
+    ],
+  });
+  const text = (result.text ?? "").trim();
+  if (!text || /^silence/i.test(text)) return "";
+  return text;
+}

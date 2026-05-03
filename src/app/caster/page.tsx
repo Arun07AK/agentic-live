@@ -18,9 +18,11 @@ import {
   runDirectorAgent,
   runCrowdAgent,
   runTranslatorAgent,
+  runAudioToISL,
   type StatJSON,
   type DirectorJSON,
 } from "@/lib/agents/sidecar";
+import { useAudioCapture } from "@/hooks/use-audio-capture";
 import { VAANI_EMBED_URL, signWithVaani, onVaaniReady, resetVaani } from "@/lib/vaani/bridge";
 import { speak, stopSpeaking, primeTTS, onSpeechStateChange } from "@/lib/audio/tts";
 
@@ -70,7 +72,9 @@ export default function CasterPage() {
 
   const camera = useCamera();
   const screen = useScreenCapture();
+  const audio = useAudioCapture();
   const stream = source === "camera" ? camera.stream : screen.stream;
+  const [islListening, setIslListening] = useState(true);
 
   const log = useCallback((agent: string, status: AgentLog["status"], output: string) => {
     setAgentLogs((prev) => ({ ...prev, [agent]: { agent, ts: Date.now(), status, output } }));
@@ -165,18 +169,9 @@ export default function CasterPage() {
       });
       log("Translator", "ok", `${BROADCAST_LANGUAGES.length} langs broadcasting`);
 
-      // Vaani ISL bridge — throttle to 1 per 3s
-      const now = Date.now();
-      if (vaaniReady && now - lastVaaniTs.current >= 3000) {
-        lastVaaniTs.current = now;
-        try {
-          const isl = await runTranslatorAgent(apiKey, finalLine, "ISL");
-          log("Translator", "ok", `ISL: ${isl}`);
-          signWithVaani(vaaniIframeRef.current, isl);
-        } catch {
-          /* swallow translator errors */
-        }
-      }
+      // Note: ISL is now driven by the audio→ISL pipeline (mic → Gemini),
+      // not by piping our generated text. This makes Vaani independently
+      // listen to the broadcast audio — a stronger demo story.
     },
     [apiKey, reactions, scoreboard, socket, vaaniReady, log, persona]
   );
@@ -236,12 +231,34 @@ export default function CasterPage() {
     else await screen.start();
     // Wait one tick so video element receives the stream before we capture frames
     setTimeout(() => vision.start(), 500);
+    // Start the audio→ISL pipeline (mic → Gemini → Vaani sign)
+    if (islListening) {
+      audio.start(async (b64, mime) => {
+        if (!vaaniReady) return;
+        const now = Date.now();
+        if (now - lastVaaniTs.current < 4000) return;
+        lastVaaniTs.current = now;
+        log("ISL Listener", "wait", "transcribing audio...");
+        try {
+          const gloss = await runAudioToISL(apiKey, b64, mime);
+          if (gloss) {
+            log("ISL Listener", "ok", gloss);
+            signWithVaani(vaaniIframeRef.current, gloss);
+          } else {
+            log("ISL Listener", "ok", "(silence)");
+          }
+        } catch (e) {
+          log("ISL Listener", "err", String(e).slice(0, 60));
+        }
+      });
+    }
   };
 
   const handleStop = () => {
     vision.stop();
     camera.stop();
     screen.stop();
+    audio.stop();
     stopSpeaking();
     resetVaani(vaaniIframeRef.current);
   };
@@ -388,7 +405,7 @@ export default function CasterPage() {
 
         {/* Agent dashboard */}
         <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
-          {["Vision", "Stat", "Director", "Crowd", "Translator"].map((a) => {
+          {["Vision", "Stat", "Director", "Crowd", "Translator", "ISL Listener"].map((a) => {
             const log = agentLogs[a];
             return (
               <div
