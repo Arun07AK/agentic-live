@@ -22,7 +22,7 @@ import {
   type DirectorJSON,
 } from "@/lib/agents/sidecar";
 import { VAANI_EMBED_URL, signWithVaani, onVaaniReady, resetVaani } from "@/lib/vaani/bridge";
-import { speak, stopSpeaking } from "@/lib/audio/tts";
+import { speak, stopSpeaking, primeTTS, onSpeechStateChange } from "@/lib/audio/tts";
 
 const PARTY_HOST =
   process.env.NEXT_PUBLIC_PARTYKIT_HOST ?? "127.0.0.1:1999";
@@ -52,6 +52,11 @@ export default function CasterPage() {
   const [scoreboard, setScoreboard] = useState<StatJSON | null>(null);
   const [vaaniReady, setVaaniReady] = useState(false);
   const [shareToast, setShareToast] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+
+  useEffect(() => {
+    return onSpeechStateChange(setIsSpeaking);
+  }, []);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -222,6 +227,8 @@ export default function CasterPage() {
   }, [stream, vision.state, captureFrame, apiKey, log, mode]);
 
   const handleStart = async () => {
+    // Prime TTS from the user gesture — required for iOS Safari
+    await primeTTS();
     if (source === "camera") await camera.start("environment");
     else await screen.start();
     // Wait one tick so video element receives the stream before we capture frames
@@ -282,6 +289,9 @@ export default function CasterPage() {
           <div className="flex flex-wrap gap-2 text-xs">
             <span className={`px-2 py-1 rounded ${vision.state === "running" ? "bg-green-600" : "bg-zinc-800"}`}>
               Live: {vision.state === "running" ? "on" : "off"}
+            </span>
+            <span className={`px-2 py-1 rounded transition ${isSpeaking ? "bg-amber-400 text-black animate-pulse" : "bg-zinc-800"}`}>
+              {isSpeaking ? "🔊 speaking" : "🔇 silent"}
             </span>
             {vision.error && (
               <span className="px-2 py-1 rounded bg-red-600 max-w-xs truncate" title={vision.error}>
