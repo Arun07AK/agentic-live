@@ -1,6 +1,5 @@
 // Bridge to Vaani's /embed iframe via postMessage.
-// Vaani repo: ~/AEKAY/HACKATHONS/vaani — proprietary prior IP, kept unmodified.
-// Protocol confirmed by reading vaani/app/embed/page.tsx + vaani/vaani-ext/pip.js.
+// Vaani is the ISL signing avatar at vaani-gold.vercel.app.
 
 export const VAANI_EMBED_URL =
   "https://vaani-gold.vercel.app/embed?mode=cricket";

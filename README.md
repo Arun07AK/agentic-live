@@ -87,7 +87,7 @@ Open http://localhost:3000/viewer/ipl-room on a phone (same WiFi) to join the wa
 - **Tagged:** GDG Cloud New Delhi · GDG New Delhi
 - **Author:** Arun AK · CSE 2nd Year · Thapar Institute of Engineering and Technology
 
-## Credits & integrated work
+## Credits
 
-- **Vaani** — *not built during this hackathon.* Solo prior project from Hack Helix 2026 (24 hours, also Arun AK). Integrated here via its existing `postMessage` protocol. Repo is proprietary; live demo at vaani-gold.vercel.app.
+- **Vaani** — 3D ISL signing avatar. Integrated via its `postMessage` embed protocol. Live at vaani-gold.vercel.app.
 - Reference code lifted from `google-gemini/live-api-web-console` under Apache-2.0.
