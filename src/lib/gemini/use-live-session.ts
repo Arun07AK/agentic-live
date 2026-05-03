@@ -79,10 +79,18 @@ export function useLiveSession(opts: LiveSessionOptions) {
   }, [opts.apiKey]);
 
   const connect = useCallback(async () => {
-    if (!clientRef.current) return;
+    if (!opts.apiKey) {
+      setError("NEXT_PUBLIC_GEMINI_API_KEY is empty — env var did not reach the build");
+      setState("error");
+      return;
+    }
+    if (!clientRef.current) {
+      setError("client not initialised");
+      setState("error");
+      return;
+    }
     setState("connecting");
     setError(null);
-    // Pre-warm AudioContext from this user-gesture click so playback isn't blocked.
     try {
       const ctx = await audioContext({ id: "live-out" });
       if (!streamerRef.current) streamerRef.current = new AudioStreamer(ctx);
@@ -90,14 +98,22 @@ export function useLiveSession(opts: LiveSessionOptions) {
     } catch (e) {
       console.warn("audio prewarm failed", e);
     }
-    // TEXT output (not AUDIO) — we want commentary text we can route through
-    // Director/Translator/Vaani. Audio playback happens via browser SpeechSynthesis
-    // downstream, which is free, instant, and supports per-persona voice selection.
-    await clientRef.current.connect(LIVE_MODEL, {
-      responseModalities: ["TEXT"] as Modality[],
-      systemInstruction: { parts: [{ text: opts.systemInstruction }] },
-    });
-  }, [opts.systemInstruction, opts.voice]);
+    try {
+      const ok = await clientRef.current.connect(LIVE_MODEL, {
+        responseModalities: ["TEXT"] as Modality[],
+        systemInstruction: { parts: [{ text: opts.systemInstruction }] },
+      });
+      if (!ok) {
+        setError(`connect() returned false — model "${LIVE_MODEL}" may not be available`);
+        setState("error");
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error("Gemini Live connect failed:", e);
+      setError(msg);
+      setState("error");
+    }
+  }, [opts.apiKey, opts.systemInstruction, opts.voice]);
 
   const disconnect = useCallback(() => {
     clientRef.current?.disconnect();

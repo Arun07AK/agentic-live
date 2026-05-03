@@ -274,10 +274,18 @@ export default function CasterPage() {
           <h1 className="text-xl font-bold">
             AGENTIC<span className="text-amber-400">.LIVE</span> · The Booth
           </h1>
-          <div className="flex gap-2 text-xs">
+          <div className="flex flex-wrap gap-2 text-xs">
+            <span className={`px-2 py-1 rounded ${apiKey ? "bg-green-600" : "bg-red-600"}`}>
+              Key: {apiKey ? `${apiKey.slice(0, 6)}…${apiKey.slice(-3)}` : "MISSING"}
+            </span>
             <span className={`px-2 py-1 rounded ${live.state === "connected" ? "bg-green-600" : "bg-zinc-800"}`}>
               Live: {live.state}
             </span>
+            {live.error && (
+              <span className="px-2 py-1 rounded bg-red-600 max-w-xs truncate" title={live.error}>
+                ⚠ {live.error.slice(0, 40)}
+              </span>
+            )}
             <span className={`px-2 py-1 rounded ${vaaniReady ? "bg-green-600" : "bg-zinc-800"}`}>
               Vaani: {vaaniReady ? "ready" : "loading"}
             </span>
