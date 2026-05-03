@@ -1,65 +1,66 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import Link from "next/link";
+import { useState } from "react";
+
+export default function Landing() {
+  const [room, setRoom] = useState("");
+  const slug = room.toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/^-+|-+$/g, "");
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
+    <main className="min-h-screen bg-black text-white flex flex-col items-center justify-center p-6 font-mono">
+      <div className="max-w-3xl w-full space-y-12 text-center">
+        <div className="space-y-4">
+          <p className="text-xs tracking-[0.4em] text-amber-400">AGENTIC PREMIER LEAGUE · DELHI · 03 MAY 2026</p>
+          <h1 className="text-5xl md:text-7xl font-bold leading-none">
+            AGENTIC<span className="text-amber-400">.LIVE</span>
           </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
+          <p className="text-zinc-400 text-lg">
+            The broadcast booth in a browser tab.<br />
+            Five Gemini agents narrate any cricket screen, in any language, signed in ISL.
           </p>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
+
+        <div className="border border-zinc-800 rounded-2xl p-8 bg-zinc-950 space-y-6">
+          <div className="space-y-3">
+            <p className="text-xs uppercase tracking-widest text-zinc-500">For the caster</p>
+            <Link
+              href="/caster"
+              className="block w-full bg-amber-400 text-black font-bold py-4 rounded-xl hover:bg-amber-300 transition"
+            >
+              Open The Booth →
+            </Link>
+            <p className="text-xs text-zinc-600">Webcam → 5-agent commentary → spoken Hinglish + ISL avatar.</p>
+          </div>
+
+          <div className="border-t border-zinc-800 pt-6 space-y-3">
+            <p className="text-xs uppercase tracking-widest text-zinc-500">For viewers in the watch party</p>
+            <input
+              type="text"
+              value={room}
+              onChange={(e) => setRoom(e.target.value)}
+              placeholder="enter room code (e.g. mi-vs-csk)"
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-xl px-4 py-3 text-center"
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+            <Link
+              href={slug ? `/viewer/${slug}` : "#"}
+              className={`block w-full font-bold py-4 rounded-xl transition ${
+                slug ? "bg-white text-black hover:bg-zinc-200" : "bg-zinc-800 text-zinc-600 cursor-not-allowed"
+              }`}
+            >
+              Join Room {slug && `→ ${slug}`}
+            </Link>
+          </div>
         </div>
-      </main>
-    </div>
+
+        <p className="text-xs text-zinc-600">
+          Built with Gemini Live · ADK · PartyKit · integrating{" "}
+          <a href="https://vaani-gold.vercel.app" className="underline hover:text-amber-400" target="_blank" rel="noreferrer">
+            Vaani
+          </a>{" "}
+          for ISL · solo by Arun AK
+        </p>
+      </div>
+    </main>
   );
 }

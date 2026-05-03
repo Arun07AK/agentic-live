@@ -1,0 +1,363 @@
+"use client";
+
+import { useEffect, useRef, useState, useCallback } from "react";
+import usePartySocket from "partysocket/react";
+import { QRCodeSVG } from "qrcode.react";
+import { useWebcam } from "@/hooks/use-webcam";
+import { useScreenCapture } from "@/hooks/use-screen-capture";
+import { useLiveSession } from "@/lib/gemini/use-live-session";
+import { visionPrompt, PERSONA_LABELS, type Persona } from "@/lib/agents/prompts";
+import {
+  runStatAgent,
+  runDirectorAgent,
+  runCrowdAgent,
+  runTranslatorAgent,
+  type StatJSON,
+  type DirectorJSON,
+} from "@/lib/agents/sidecar";
+import { VAANI_EMBED_URL, signWithVaani, onVaaniReady, resetVaani } from "@/lib/vaani/bridge";
+
+const PARTY_HOST =
+  process.env.NEXT_PUBLIC_PARTYKIT_HOST ?? "127.0.0.1:1999";
+const FRAME_INTERVAL_MS = 1000; // 1 FPS to Gemini Live
+const STAT_INTERVAL_MS = 8000;
+const VIEWER_LANGS = ["english", "hindi", "tamil", "bengali"];
+
+type AgentLog = {
+  agent: string;
+  ts: number;
+  status: "ok" | "err" | "wait";
+  output: string;
+};
+
+export default function CasterPage() {
+  const apiKey = process.env.NEXT_PUBLIC_GEMINI_API_KEY ?? "";
+  const [room, setRoom] = useState("ipl-room");
+  const [persona, setPersona] = useState<Persona>("bhogle");
+  const [source, setSource] = useState<"webcam" | "screen">("webcam");
+  const [agentLogs, setAgentLogs] = useState<Record<string, AgentLog>>({});
+  const [reactions, setReactions] = useState<{ emoji: string; ts: number }[]>([]);
+  const [scoreboard, setScoreboard] = useState<StatJSON | null>(null);
+  const [vaaniReady, setVaaniReady] = useState(false);
+
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const vaaniIframeRef = useRef<HTMLIFrameElement>(null);
+  const lastDirectorTs = useRef(Date.now());
+  const lastVaaniTs = useRef(0);
+  const visionDraftRef = useRef("");
+
+  const webcam = useWebcam();
+  const screen = useScreenCapture();
+  const stream = source === "webcam" ? webcam.stream : screen.stream;
+
+  const log = useCallback((agent: string, status: AgentLog["status"], output: string) => {
+    setAgentLogs((prev) => ({ ...prev, [agent]: { agent, ts: Date.now(), status, output } }));
+  }, []);
+
+  // PartyKit room
+  const socket = usePartySocket({
+    host: PARTY_HOST,
+    room,
+    onMessage(e) {
+      try {
+        const msg = JSON.parse(e.data);
+        if (msg.type === "reaction") {
+          setReactions((prev) => [...prev.slice(-50), { emoji: msg.emoji, ts: msg.ts }]);
+        }
+      } catch {}
+    },
+  });
+
+  // Vaani ready listener
+  useEffect(() => {
+    const off = onVaaniReady(() => setVaaniReady(true));
+    return off;
+  }, []);
+
+  // Director gate — when Vision produces a final transcript, run the director loop
+  const onVisionTranscript = useCallback(
+    async (text: string, turnComplete: boolean) => {
+      visionDraftRef.current = text;
+      if (!turnComplete) return;
+      const draft = text.trim();
+      if (!draft) return;
+      log("Vision", "ok", draft);
+
+      const secondsSinceLast = (Date.now() - lastDirectorTs.current) / 1000;
+      const recentEmojis = reactions
+        .filter((r) => Date.now() - r.ts < 5000)
+        .map((r) => r.emoji);
+
+      // Crowd + Director in parallel
+      const [crowd, _scorePromise] = await Promise.all([
+        runCrowdAgent(apiKey, recentEmojis).catch(() => ""),
+        Promise.resolve(),
+      ]);
+      if (crowd) log("Crowd", "ok", crowd);
+
+      let director: DirectorJSON;
+      try {
+        director = await runDirectorAgent(apiKey, {
+          visionDraft: draft,
+          stat: scoreboard,
+          crowd,
+          secondsSinceLast,
+        });
+        log("Director", "ok", `${director.action}: ${director.line}`);
+      } catch {
+        log("Director", "err", "fallback APPROVE");
+        director = { action: "APPROVE", line: draft, tag: "NEUTRAL" };
+      }
+
+      if (director.action === "HOLD") return;
+      lastDirectorTs.current = Date.now();
+      const finalLine = director.line || draft;
+
+      // Broadcast to room (default = English caption)
+      socket.send(
+        JSON.stringify({
+          type: "commentary",
+          text: finalLine,
+          lang: "english",
+          tag: director.tag,
+          ts: Date.now(),
+        })
+      );
+
+      // Per-language fan-out via Translator
+      VIEWER_LANGS.forEach(async (lang) => {
+        if (lang === "english") return;
+        try {
+          const translated = await runTranslatorAgent(apiKey, finalLine, lang);
+          socket.send(
+            JSON.stringify({ type: "commentary", text: translated, lang, ts: Date.now() })
+          );
+        } catch {}
+      });
+
+      // Vaani ISL bridge — throttle to 1 per 3s
+      const now = Date.now();
+      if (vaaniReady && now - lastVaaniTs.current >= 3000) {
+        lastVaaniTs.current = now;
+        try {
+          const isl = await runTranslatorAgent(apiKey, finalLine, "ISL");
+          log("Translator", "ok", `ISL: ${isl}`);
+          signWithVaani(vaaniIframeRef.current, isl);
+        } catch {}
+      }
+    },
+    [apiKey, reactions, scoreboard, socket, vaaniReady, log]
+  );
+
+  const live = useLiveSession({
+    apiKey,
+    systemInstruction: visionPrompt(persona),
+    voice: "Puck",
+    onTranscript: onVisionTranscript,
+  });
+
+  // Attach stream to video element
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.srcObject = stream;
+  }, [stream]);
+
+  // Frame sender (1 FPS) — sends webcam to Vision Agent + Stat Agent loop
+  useEffect(() => {
+    if (!stream || live.state !== "connected") return;
+    const captureFrame = (): string | null => {
+      const video = videoRef.current;
+      const canvas = canvasRef.current;
+      if (!video || !canvas || video.videoWidth === 0) return null;
+      canvas.width = 640;
+      canvas.height = (640 * video.videoHeight) / video.videoWidth || 360;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/jpeg", 0.7).split(",")[1];
+    };
+
+    const tickVision = setInterval(() => {
+      const b64 = captureFrame();
+      if (b64) live.sendFrame(b64);
+    }, FRAME_INTERVAL_MS);
+
+    const tickStat = setInterval(async () => {
+      const b64 = captureFrame();
+      if (!b64) return;
+      log("Stat", "wait", "OCR scoreboard...");
+      try {
+        const stat = await runStatAgent(apiKey, b64);
+        setScoreboard(stat);
+        log("Stat", "ok", stat.score ?? `confidence ${stat.confidence}`);
+      } catch (e) {
+        log("Stat", "err", String(e).slice(0, 60));
+      }
+    }, STAT_INTERVAL_MS);
+
+    return () => {
+      clearInterval(tickVision);
+      clearInterval(tickStat);
+    };
+  }, [stream, live.state, live.sendFrame, apiKey, log]);
+
+  const handleStart = async () => {
+    if (source === "webcam") await webcam.start();
+    else await screen.start();
+    await live.connect();
+  };
+
+  const handleStop = () => {
+    live.disconnect();
+    webcam.stop();
+    screen.stop();
+    resetVaani(vaaniIframeRef.current);
+  };
+
+  const switchPersona = async (p: Persona) => {
+    setPersona(p);
+    if (live.state === "connected") {
+      live.disconnect();
+      setTimeout(() => live.connect(), 500);
+    }
+  };
+
+  const recentReactionCount = reactions.filter((r) => Date.now() - r.ts < 5000).length;
+  const viewerUrl =
+    typeof window !== "undefined" ? `${window.location.origin}/viewer/${room}` : "";
+
+  return (
+    <main className="min-h-screen bg-black text-white font-mono p-4 grid grid-cols-12 gap-4">
+      {/* Left: Video + controls */}
+      <section className="col-span-12 lg:col-span-7 space-y-3">
+        <div className="flex items-center justify-between">
+          <h1 className="text-xl font-bold">
+            AGENTIC<span className="text-amber-400">.LIVE</span> · The Booth
+          </h1>
+          <div className="flex gap-2 text-xs">
+            <span className={`px-2 py-1 rounded ${live.state === "connected" ? "bg-green-600" : "bg-zinc-800"}`}>
+              Live: {live.state}
+            </span>
+            <span className={`px-2 py-1 rounded ${vaaniReady ? "bg-green-600" : "bg-zinc-800"}`}>
+              Vaani: {vaaniReady ? "ready" : "loading"}
+            </span>
+          </div>
+        </div>
+
+        <div className="relative aspect-video bg-zinc-950 rounded-xl overflow-hidden border border-zinc-800">
+          <video ref={videoRef} autoPlay muted playsInline className="w-full h-full object-contain" />
+          <canvas ref={canvasRef} className="hidden" />
+          {scoreboard?.score && (
+            <div className="absolute bottom-3 left-3 right-3 bg-black/80 backdrop-blur px-3 py-2 rounded text-sm flex items-center justify-between">
+              <span>{scoreboard.score}</span>
+              <span className="text-amber-400 text-xs">{scoreboard.bowler}</span>
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {!stream ? (
+            <button onClick={handleStart} className="bg-amber-400 text-black font-bold px-6 py-3 rounded-xl">
+              Start The Booth
+            </button>
+          ) : (
+            <button onClick={handleStop} className="bg-red-600 px-6 py-3 rounded-xl font-bold">
+              Stop
+            </button>
+          )}
+          <select
+            value={source}
+            onChange={(e) => setSource(e.target.value as "webcam" | "screen")}
+            disabled={!!stream}
+            className="bg-zinc-900 border border-zinc-800 rounded px-3"
+          >
+            <option value="webcam">Webcam (point at TV)</option>
+            <option value="screen">Screen capture</option>
+          </select>
+          <select
+            value={persona}
+            onChange={(e) => switchPersona(e.target.value as Persona)}
+            className="bg-zinc-900 border border-zinc-800 rounded px-3"
+          >
+            {Object.entries(PERSONA_LABELS).map(([k, v]) => (
+              <option key={k} value={k}>{v}</option>
+            ))}
+          </select>
+          <input
+            value={room}
+            onChange={(e) => setRoom(e.target.value)}
+            className="bg-zinc-900 border border-zinc-800 rounded px-3 py-2 text-sm"
+            placeholder="room"
+          />
+        </div>
+
+        {/* Agent dashboard */}
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
+          {["Vision", "Stat", "Director", "Crowd", "Translator"].map((a) => {
+            const log = agentLogs[a];
+            return (
+              <div
+                key={a}
+                className={`border rounded-lg p-3 text-xs ${
+                  log?.status === "ok"
+                    ? "border-green-700 bg-green-950/30"
+                    : log?.status === "err"
+                    ? "border-red-700 bg-red-950/30"
+                    : "border-zinc-800 bg-zinc-950"
+                }`}
+              >
+                <div className="font-bold text-amber-400">{a}</div>
+                <div className="text-zinc-400 mt-1 line-clamp-3 break-words">
+                  {log?.output ?? "—"}
+                </div>
+                {log && (
+                  <div className="text-[10px] text-zinc-600 mt-1">
+                    {Math.round((Date.now() - log.ts) / 1000)}s ago
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="border border-zinc-800 rounded-lg p-3 text-xs flex items-center justify-between">
+          <div>
+            <div className="text-zinc-500">Crowd reactions (last 5s)</div>
+            <div className="text-2xl font-bold">{recentReactionCount}</div>
+          </div>
+          <div className="flex gap-1 text-2xl">
+            {reactions.slice(-12).map((r, i) => (
+              <span key={i}>{r.emoji}</span>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Right: Vaani avatar + QR */}
+      <aside className="col-span-12 lg:col-span-5 space-y-3">
+        <div className="border border-zinc-800 rounded-xl p-3 bg-zinc-950">
+          <div className="text-xs text-zinc-500 mb-2 flex justify-between">
+            <span>VAANI · ISL avatar (signing live)</span>
+            <a href="https://vaani-gold.vercel.app" target="_blank" rel="noreferrer" className="text-amber-400 underline">
+              prior IP →
+            </a>
+          </div>
+          <iframe
+            ref={vaaniIframeRef}
+            src={VAANI_EMBED_URL}
+            allow="autoplay"
+            className="w-full aspect-[3/4] rounded bg-black"
+          />
+        </div>
+
+        <div className="border border-zinc-800 rounded-xl p-4 bg-zinc-950 flex flex-col items-center">
+          <div className="text-xs text-zinc-500 mb-2">VIEWERS · scan to join room</div>
+          {viewerUrl && (
+            <QRCodeSVG value={viewerUrl} size={160} bgColor="#000000" fgColor="#fbbf24" />
+          )}
+          <div className="text-[10px] text-zinc-600 mt-2 break-all text-center">{viewerUrl}</div>
+        </div>
+      </aside>
+    </main>
+  );
+}
