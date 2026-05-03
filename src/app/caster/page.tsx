@@ -5,7 +5,7 @@ import usePartySocket from "partysocket/react";
 import { QRCodeSVG } from "qrcode.react";
 import { useCamera } from "@/hooks/use-camera";
 import { useScreenCapture } from "@/hooks/use-screen-capture";
-import { useLiveSession } from "@/lib/gemini/use-live-session";
+import { useVisionPoll } from "@/lib/gemini/use-vision-poll";
 import {
   visionPrompt,
   PERSONA_LABELS,
@@ -162,11 +162,25 @@ export default function CasterPage() {
     [apiKey, reactions, scoreboard, socket, vaaniReady, log, persona]
   );
 
-  const live = useLiveSession({
+  // Shared frame extractor used by both Vision poll and Stat agent
+  const captureFrame = useCallback((): string | null => {
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    if (!video || !canvas || video.videoWidth === 0) return null;
+    canvas.width = 640;
+    canvas.height = (640 * video.videoHeight) / video.videoWidth || 360;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.7).split(",")[1];
+  }, []);
+
+  const vision = useVisionPoll({
     apiKey,
     systemInstruction: visionPrompt(persona, mode),
-    voice: "Puck",
-    onTranscript: onVisionTranscript,
+    getFrame: captureFrame,
+    onCommentary: (text) => onVisionTranscript(text, true),
+    onError: (msg) => log("Vision", "err", msg.slice(0, 80)),
   });
 
   // Attach stream to video element
@@ -174,58 +188,37 @@ export default function CasterPage() {
     if (videoRef.current) videoRef.current.srcObject = stream;
   }, [stream]);
 
-  // Frame sender (1 FPS) — sends webcam to Vision Agent + Stat Agent loop
+  // Stat OCR loop (skipped in stadium mode)
   useEffect(() => {
-    if (!stream || live.state !== "connected") return;
-    const captureFrame = (): string | null => {
-      const video = videoRef.current;
-      const canvas = canvasRef.current;
-      if (!video || !canvas || video.videoWidth === 0) return null;
-      canvas.width = 640;
-      canvas.height = (640 * video.videoHeight) / video.videoWidth || 360;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return null;
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      return canvas.toDataURL("image/jpeg", 0.7).split(",")[1];
-    };
-
-    const tickVision = setInterval(() => {
+    if (!stream || vision.state !== "running") return;
+    if (mode === "stadium") {
+      log("Stat", "ok", "stadium mode — OCR off");
+      return;
+    }
+    const tickStat = setInterval(async () => {
       const b64 = captureFrame();
-      if (b64) live.sendFrame(b64);
-    }, FRAME_INTERVAL_MS);
-
-    // Stadium mode skips OCR — there's no broadcast scoreboard in the field of view.
-    const tickStat =
-      mode === "stadium"
-        ? null
-        : setInterval(async () => {
-            const b64 = captureFrame();
-            if (!b64) return;
-            log("Stat", "wait", "OCR scoreboard...");
-            try {
-              const stat = await runStatAgent(apiKey, b64);
-              setScoreboard(stat);
-              log("Stat", "ok", stat.score ?? `confidence ${stat.confidence}`);
-            } catch (e) {
-              log("Stat", "err", String(e).slice(0, 60));
-            }
-          }, STAT_INTERVAL_MS);
-    if (mode === "stadium") log("Stat", "ok", "stadium mode — OCR off");
-
-    return () => {
-      clearInterval(tickVision);
-      if (tickStat) clearInterval(tickStat);
-    };
-  }, [stream, live.state, live.sendFrame, apiKey, log, mode]);
+      if (!b64) return;
+      log("Stat", "wait", "OCR scoreboard...");
+      try {
+        const stat = await runStatAgent(apiKey, b64);
+        setScoreboard(stat);
+        log("Stat", "ok", stat.score ?? `confidence ${stat.confidence}`);
+      } catch (e) {
+        log("Stat", "err", String(e).slice(0, 60));
+      }
+    }, STAT_INTERVAL_MS);
+    return () => clearInterval(tickStat);
+  }, [stream, vision.state, captureFrame, apiKey, log, mode]);
 
   const handleStart = async () => {
     if (source === "camera") await camera.start("environment");
     else await screen.start();
-    await live.connect();
+    // Wait one tick so video element receives the stream before we capture frames
+    setTimeout(() => vision.start(), 500);
   };
 
   const handleStop = () => {
-    live.disconnect();
+    vision.stop();
     camera.stop();
     screen.stop();
     stopSpeaking();
@@ -254,10 +247,7 @@ export default function CasterPage() {
 
   const switchPersona = async (p: Persona) => {
     setPersona(p);
-    if (live.state === "connected") {
-      live.disconnect();
-      setTimeout(() => live.connect(), 500);
-    }
+    // Vision poll picks up the new persona on next tick automatically (optsRef)
   };
 
   const recentReactionCount = reactions.filter((r) => Date.now() - r.ts < 5000).length;
@@ -275,12 +265,12 @@ export default function CasterPage() {
             AGENTIC<span className="text-amber-400">.LIVE</span> · The Booth
           </h1>
           <div className="flex flex-wrap gap-2 text-xs">
-            <span className={`px-2 py-1 rounded ${live.state === "connected" ? "bg-green-600" : "bg-zinc-800"}`}>
-              Live: {live.state}
+            <span className={`px-2 py-1 rounded ${vision.state === "running" ? "bg-green-600" : "bg-zinc-800"}`}>
+              Live: {vision.state === "running" ? "on" : "off"}
             </span>
-            {live.error && (
-              <span className="px-2 py-1 rounded bg-red-600 max-w-xs truncate" title={live.error}>
-                ⚠ {live.error.slice(0, 40)}
+            {vision.error && (
+              <span className="px-2 py-1 rounded bg-red-600 max-w-xs truncate" title={vision.error}>
+                ⚠ {vision.error.slice(0, 40)}
               </span>
             )}
             <span className={`px-2 py-1 rounded ${vaaniReady ? "bg-green-600" : "bg-zinc-800"}`}>
