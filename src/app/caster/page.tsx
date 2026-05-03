@@ -262,6 +262,10 @@ export default function CasterPage() {
   };
 
   const recentReactionCount = reactions.filter((r) => Date.now() - r.ts < 5000).length;
+  // Track Gemini call rate from agent logs — anything ok/err in last 60s
+  const recentApiCalls = Object.values(agentLogs).filter(
+    (l) => Date.now() - l.ts < 60_000 && l.status !== "wait"
+  ).length;
   const [viewerUrl, setViewerUrl] = useState("");
   useEffect(() => {
     setViewerUrl(`${window.location.origin}/viewer/${room}`);
@@ -398,15 +402,21 @@ export default function CasterPage() {
           })}
         </div>
 
-        <div className="border border-zinc-800 rounded-lg p-3 text-xs flex items-center justify-between">
+        <div className="border border-zinc-800 rounded-lg p-3 text-xs flex items-center justify-between gap-3">
           <div>
             <div className="text-zinc-500">Crowd reactions (last 5s)</div>
             <div className="text-2xl font-bold">{recentReactionCount}</div>
           </div>
-          <div className="flex gap-1 text-2xl">
+          <div className="flex gap-1 text-2xl flex-1 overflow-hidden">
             {reactions.slice(-12).map((r, i) => (
               <span key={i}>{r.emoji}</span>
             ))}
+          </div>
+          <div className="text-right">
+            <div className="text-zinc-500">Gemini req / min</div>
+            <div className={`text-2xl font-bold ${recentApiCalls > 10 ? "text-amber-400" : "text-green-500"}`}>
+              {recentApiCalls}
+            </div>
           </div>
         </div>
       </section>
