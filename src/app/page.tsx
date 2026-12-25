@@ -9,7 +9,7 @@ export default function Landing() {
   const [time, setTime] = useState("");
   useEffect(() => {
     const tick = () =>
-      setTime(new Date().toLocaleTimeString("en-IN", { hour12: false }) + " IST");
+      setTime(new Date().toLocaleTimeString("en-IN", { hour12: false, timeZone: "Asia/Kolkata" }) + " IST");
     tick();
     const t = setInterval(tick, 1000);
     return () => clearInterval(t);

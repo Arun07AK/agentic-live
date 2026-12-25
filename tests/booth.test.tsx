@@ -1,4 +1,4 @@
-// Drives the real caster page in a simulated browser, with fake camera, microphone and server.
+// Drives the real caster page (and the home page clock) in a simulated browser, with fake camera, microphone and server.
 import { Window } from "happy-dom";
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
@@ -114,21 +114,26 @@ Object.defineProperty(globalThis, "navigator", { value: win.navigator, configura
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { default: CasterPage } = await import("../src/app/caster/page");
+const { default: HomePage } = await import("../src/app/page");
 
 let unmount = () => {};
 afterEach(() => unmount());
 
-async function openBooth() {
-  audioCalls = 0;
-  sockets = [];
+async function open(page: React.ReactElement) {
   const host = win.document.createElement("div");
   win.document.body.append(host);
   const root = createRoot(host as unknown as HTMLElement);
   unmount = () => { root.unmount(); host.remove(); };
   // act() waits until the page is listening for the avatar's ready message.
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-  await act(async () => root.render(<CasterPage />));
+  await act(async () => root.render(page));
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
+  return host;
+}
+async function openBooth() {
+  audioCalls = 0;
+  sockets = [];
+  const host = await open(<CasterPage />);
   const press = (label: string) => [...host.querySelectorAll("button")].find((b) => b.textContent.includes(label))!.click();
   return { host, press, start: () => press("START THE BOOTH") };
 }
@@ -244,5 +249,22 @@ test("nothing is spoken, sent or signed after Stop, whichever agent was still wo
     await sleep(100);
     assert.deepEqual(output, [], `after Stop, while ${job} was working`);
     unmount();
+  }
+});
+
+test("the home page clock shows Indian time to a visitor anywhere", async () => {
+  const before = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    const host = await open(<HomePage />);
+    const clock = () => /(\d\d):(\d\d):\d\d IST/.exec(host.textContent);
+    await until(() => !!clock(), "no clock on the page");
+    const shown = Number(clock()![1]) * 60 + Number(clock()![2]);
+    const utc = new Date();
+    const india = utc.getUTCHours() * 60 + utc.getUTCMinutes() + 330;
+    assert.ok((india - shown + 1440) % 1440 <= 1, `${clock()![0]} is ${(india - shown + 1440) % 1440} minutes behind India`);
+  } finally {
+    if (before) process.env.TZ = before;
+    else delete process.env.TZ;
   }
 });
