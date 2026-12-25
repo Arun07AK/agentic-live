@@ -125,3 +125,18 @@ test("a Gemini failure is explained without passing on Google's message", async 
     assert.doesNotMatch(error, /internal detail/);
   }
 });
+
+test("the page counts every request of the last minute", async () => {
+  const { requestsInLastMinute, runStatAgent, runTranslatorAgent } = await import("../src/lib/agents/client");
+  let now = realNow() - 600_000; // in the past, so other tests' counts are not affected
+  Date.now = () => now;
+  const others = requestsInLastMinute();
+  const counted = () => requestsInLastMinute() - others;
+  reply = () => Response.json({ result: "ok" });
+  await runStatAgent("AAAA");
+  now += 59_000;
+  await Promise.all(["english", "hindi", "tamil"].map((lang) => runTranslatorAgent("Four!", lang)));
+  assert.equal(counted(), 4);
+  now += 1_000;
+  assert.equal(counted(), 3);
+});

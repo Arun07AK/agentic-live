@@ -59,6 +59,11 @@ let audioCalls = 0;
 let shared: { url: string }[] = [];
 
 Object.defineProperty(win.HTMLMediaElement.prototype, "srcObject", { set() {}, configurable: true });
+Object.defineProperty(win.HTMLVideoElement.prototype, "videoWidth", { value: 640 });
+Object.assign(win.HTMLCanvasElement.prototype, {
+  getContext: () => ({ drawImage() {} }),
+  toDataURL: () => "data:image/jpeg;base64,AAAA",
+});
 Object.assign(win.navigator, {
   share: async (invite: { url: string }) => { shared.push(invite); },
   mediaDevices: {
@@ -151,4 +156,13 @@ test("a booth is told when another booth has the room", async () => {
   await until(() => warning().includes("Another booth is live"), "no warning was shown");
   roomSays(true);
   await until(() => warning() === "", "the warning stayed");
+});
+
+test("the counter shows requests, not agent cards, and returns to zero after Stop", async () => {
+  const booth = await openBooth();
+  const shown = () => Number(/(\d+)\/MIN/.exec(booth.host.textContent)![1]);
+  booth.start();
+  await until(() => shown() > 6, "the counter never passed the number of agent cards");
+  booth.press("STOP");
+  await until(() => shown() === 0, "the counter never came back down");
 });

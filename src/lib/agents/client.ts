@@ -3,7 +3,16 @@
 import type { Mode, Persona } from "./prompts";
 import type { DirectorJSON, StatJSON } from "./sidecar";
 
+let sent: number[] = []; // when each recent request was sent
+
+export function requestsInLastMinute(): number {
+  const minuteAgo = Date.now() - 60_000;
+  sent = sent.filter((time) => time > minuteAgo);
+  return sent.length;
+}
+
 async function ask<T>(job: string, input: object): Promise<T> {
+  sent.push(Date.now());
   const res = await fetch(`/api/agents/${job}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

@@ -11,6 +11,7 @@ import {
   MODE_LABELS,
   PRIMARY_BROADCAST_LANG,
   BROADCAST_LANGUAGES,
+  CALLS_PER_MINUTE,
   type Persona,
   type Mode,
 } from "@/lib/agents/prompts";
@@ -20,6 +21,7 @@ import {
   runCrowdAgent,
   runTranslatorAgent,
   runAudioToISL,
+  requestsInLastMinute,
 } from "@/lib/agents/client";
 import type { StatJSON, DirectorJSON } from "@/lib/agents/sidecar";
 import { useAudioCapture } from "@/hooks/use-audio-capture";
@@ -289,9 +291,11 @@ export default function CasterPage() {
   };
 
   const recentReactionCount = reactions.filter((r) => Date.now() - r.ts < 5000).length;
-  const recentApiCalls = Object.values(agentLogs).filter(
-    (l) => Date.now() - l.ts < 60_000 && l.status !== "wait"
-  ).length;
+  const [recentApiCalls, setRecentApiCalls] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setRecentApiCalls(requestsInLastMinute()), 1000);
+    return () => clearInterval(timer);
+  }, []);
   const [viewerUrl, setViewerUrl] = useState("");
   useEffect(() => {
     setViewerUrl(`${window.location.origin}/viewer/${room}`);
@@ -554,11 +558,11 @@ export default function CasterPage() {
             </div>
             <div className="border border-zinc-900 bg-zinc-950 rounded-md p-3">
               <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-500 mb-1">Gemini Req / Min</div>
-              <div className={`text-3xl font-black tracking-[-0.04em] leading-none ${recentApiCalls > 10 ? "text-amber-400" : "text-emerald-400"}`} style={{ fontFamily: fontDisplay, fontStretch: "75%" }}>
+              <div className={`text-3xl font-black tracking-[-0.04em] leading-none ${recentApiCalls > CALLS_PER_MINUTE * 0.8 ? "text-amber-400" : "text-emerald-400"}`} style={{ fontFamily: fontDisplay, fontStretch: "75%" }}>
                 {recentApiCalls}
               </div>
               <div className="mt-2.5 font-mono text-[10px] uppercase tracking-wider text-zinc-500">
-                budget · 2000/min · paid tier
+                budget · {CALLS_PER_MINUTE}/min · paid tier
               </div>
             </div>
           </div>
