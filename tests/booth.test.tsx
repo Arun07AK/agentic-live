@@ -52,7 +52,7 @@ class FakeSocket extends EventTarget {
       sockets.push(this);
     }, 0);
   }
-  send() {}
+  send(message: string) { output.push(`sent ${message}`); }
   close() {}
 }
 
@@ -62,10 +62,15 @@ let cameraError: Error | null = null; // set to make the browser refuse the came
 let microphoneAsked = false;
 let microphonePrompt: Promise<void> | null = null; // set to leave the permission question open
 let audioCalls = 0;
+let output: string[] = []; // everything the booth spoke, sent to the room or signed
+let held: { job: string; asked: boolean; answer: Promise<void> } | null = null; // set to delay one agent's answer
 let shared: { url: string }[] = [];
 
 Object.defineProperty(win.HTMLMediaElement.prototype, "srcObject", { set() {}, configurable: true });
 Object.defineProperty(win.HTMLVideoElement.prototype, "videoWidth", { value: 640 });
+Object.defineProperty(win.HTMLIFrameElement.prototype, "contentWindow", {
+  value: { postMessage: (m: { type: string }) => { if (m.type === "vaani.transcript") output.push("signed"); } },
+});
 Object.assign(win.HTMLCanvasElement.prototype, {
   getContext: () => ({ drawImage() {} }),
   toDataURL: () => "data:image/jpeg;base64,AAAA",
@@ -85,18 +90,22 @@ Object.assign(win.navigator, {
   },
 });
 Object.assign(win, {
-  speechSynthesis: { getVoices: () => [{ name: "Daniel", lang: "en" }], speak() {}, cancel() {}, resume() {} },
+  speechSynthesis: { getVoices: () => [{ name: "Daniel", lang: "en" }], speak: (u: { text: string }) => { output.push(`spoke ${u.text}`); }, cancel() {}, resume() {} },
 });
 Object.assign(globalThis, {
   window: win, document: win.document, HTMLElement: win.HTMLElement, FileReader: win.FileReader, Blob: win.Blob,
   HTMLIFrameElement: win.HTMLIFrameElement,
-  SpeechSynthesisUtterance: class {},
+  SpeechSynthesisUtterance: class { constructor(readonly text: string) {} },
   MediaRecorder: FakeRecorder,
   WebSocket: FakeSocket,
   setTimeout: (f: () => void, ms = 0) => realSetTimeout(f, ms / SPEED),
   setInterval: (f: () => void, ms = 0) => realSetInterval(f, ms / SPEED),
   fetch: async (url: string) => {
     if (url === "/api/agents/isl") audioCalls++;
+    if (held && url === `/api/agents/${held.job}`) {
+      held.asked = true;
+      await held.answer;
+    }
     return Response.json({ result: "FOUR" });
   },
 });
@@ -214,6 +223,26 @@ test("a microphone allowed only after Stop is switched off again, also when the 
     await until(() => microphone !== current, "the first question was never answered");
     await until(() => !microphone.tracks[0].live, "the late microphone stayed on");
     if (restart) assert.equal(current.tracks[0].live, true);
+    unmount();
+  }
+});
+
+test("nothing is spoken, sent or signed after Stop, whichever agent was still working", async () => {
+  for (const job of ["vision", "director", "translate", "isl"]) {
+    const booth = await openBooth();
+    avatarReady();
+    output = [];
+    booth.start();
+    await until(() => ["spoke FOUR", "sent", "signed"].every((o) => output.some((line) => line.startsWith(o))), "the booth never got going");
+    const answer = Promise.withResolvers<void>();
+    held = { job, asked: false, answer: answer.promise };
+    await until(() => held!.asked, `${job} was never asked`);
+    booth.press("STOP");
+    output = [];
+    held = null;
+    answer.resolve();
+    await sleep(100);
+    assert.deepEqual(output, [], `after Stop, while ${job} was working`);
     unmount();
   }
 });

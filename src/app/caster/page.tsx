@@ -89,6 +89,7 @@ export default function CasterPage() {
   const lastDirectorTs = useRef(Date.now());
   const lastVaaniTs = useRef(0);
   const visionDraftRef = useRef("");
+  const stopCount = useRef(0); // work that began before the latest Stop is dropped when it comes back
 
   const camera = useCamera();
   const screen = useScreenCapture();
@@ -131,6 +132,8 @@ export default function CasterPage() {
       const draft = text.trim();
       if (!draft) return;
       log("Vision", "ok", draft);
+      const startedAt = stopCount.current;
+      const stopped = () => stopCount.current !== startedAt;
 
       const secondsSinceLast = (Date.now() - lastDirectorTs.current) / 1000;
       const recentEmojis = reactions
@@ -141,6 +144,7 @@ export default function CasterPage() {
         runCrowdAgent(recentEmojis).catch(() => ""),
         Promise.resolve(),
       ]);
+      if (stopped()) return;
       if (crowd) log("Crowd", "ok", crowd);
 
       let director: DirectorJSON;
@@ -157,7 +161,7 @@ export default function CasterPage() {
         director = { action: "APPROVE", line: draft, tag: "NEUTRAL" };
       }
 
-      if (director.action === "HOLD") return;
+      if (stopped() || director.action === "HOLD") return;
       lastDirectorTs.current = Date.now();
       const finalLine = director.line || draft;
 
@@ -177,6 +181,7 @@ export default function CasterPage() {
         runTranslatorAgent(finalLine, lang)
           .catch(() => "")
           .then((translated) => {
+            if (stopped()) return;
             // Viewers only show their own language, so a failed translation sends the original.
             socket.send(
               JSON.stringify({ type: "commentary", text: translated || finalLine, lang, tag: director.tag, ts: Date.now() })
@@ -250,12 +255,13 @@ export default function CasterPage() {
         const now = Date.now();
         if (now - lastVaaniTs.current < 4000) return;
         lastVaaniTs.current = now;
+        const startedAt = stopCount.current;
         log("ISL Listener", "wait", "transcribing audio...");
         try {
           const gloss = await runAudioToISL(b64, mime);
           if (gloss) {
             log("ISL Listener", "ok", gloss);
-            signWithVaani(vaaniIframeRef.current, gloss);
+            if (stopCount.current === startedAt) signWithVaani(vaaniIframeRef.current, gloss);
           } else {
             log("ISL Listener", "ok", "(silence)");
           }
@@ -269,6 +275,7 @@ export default function CasterPage() {
   const { state: visionState, stop: stopVision } = vision;
   const { stop: stopAudio } = audio;
   const stopAgents = useCallback(() => {
+    stopCount.current++;
     stopVision();
     stopAudio();
     stopSpeaking();

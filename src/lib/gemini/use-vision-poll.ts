@@ -38,12 +38,14 @@ export function useVisionPoll(opts: VisionPollOptions) {
     const frame = optsRef.current.getFrame();
     if (!frame) return;
 
+    const run = timerRef.current; // changes when the poll is stopped
     inflightRef.current = true;
     try {
       const { persona, mode } = optsRef.current;
       const text = await runVisionAgent(persona, mode, frame);
-      if (text) optsRef.current.onCommentary(text);
+      if (text && timerRef.current === run) optsRef.current.onCommentary(text);
     } catch (e) {
+      if (timerRef.current !== run) return;
       // The server already words its errors for people. A TypeError is the browser failing to reach it.
       const msg = e instanceof TypeError ? "Network error" : e instanceof Error ? e.message : String(e);
       console.error("vision poll error:", e);
@@ -58,9 +60,8 @@ export function useVisionPoll(opts: VisionPollOptions) {
     if (timerRef.current) return;
     setError(null);
     setState("running");
-    // Fire immediately, then on interval
-    tick();
     timerRef.current = setInterval(tick, VISION_INTERVAL_MS);
+    tick(); // the first one now, not after the interval
   }, [tick]);
 
   const stop = useCallback(() => {
