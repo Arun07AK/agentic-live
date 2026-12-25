@@ -244,13 +244,24 @@ export default function CasterPage() {
     }
   };
 
-  const handleStop = () => {
-    vision.stop();
-    camera.stop();
-    screen.stop();
-    audio.stop();
+  const { state: visionState, stop: stopVision } = vision;
+  const { stop: stopAudio } = audio;
+  const stopAgents = useCallback(() => {
+    stopVision();
+    stopAudio();
     stopSpeaking();
     resetVaani(vaaniIframeRef.current);
+  }, [stopVision, stopAudio]);
+
+  // The picture can end outside the app: the browser's "Stop sharing" button, or an unplugged camera.
+  useEffect(() => {
+    if (!stream && visionState === "running") stopAgents();
+  }, [stream, visionState, stopAgents]);
+
+  const handleStop = () => {
+    stopAgents();
+    camera.stop();
+    screen.stop();
   };
 
   const handleShare = async () => {

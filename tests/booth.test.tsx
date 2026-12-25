@@ -97,3 +97,17 @@ test("signing works when the avatar finishes loading after the booth starts", as
   await sleep(400);
   assert.ok(audioCalls > 0, "no audio was sent for signing");
 });
+
+test("the microphone and AI calls stop when the picture ends outside the app", async () => {
+  const booth = await openBooth();
+  avatarReady();
+  booth.start();
+  await sleep(300);
+  assert.ok(audioCalls > 0, "the booth never started listening");
+  camera.tracks[0].dispatchEvent(new Event("ended"));
+  await sleep(100);
+  const callsWhenEnded = audioCalls;
+  await sleep(400);
+  assert.equal(audioCalls, callsWhenEnded);
+  assert.equal(microphone.tracks[0].live, false);
+});
