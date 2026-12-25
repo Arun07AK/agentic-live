@@ -59,6 +59,7 @@ export default function CasterPage() {
   const [reactions, setReactions] = useState<{ emoji: string; ts: number }[]>([]);
   const [scoreboard, setScoreboard] = useState<StatJSON | null>(null);
   const [vaaniReady, setVaaniReady] = useState(false);
+  const vaaniReadyRef = useRef(false);
   const [shareToast, setShareToast] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
 
@@ -100,7 +101,10 @@ export default function CasterPage() {
   });
 
   useEffect(() => {
-    const off = onVaaniReady(() => setVaaniReady(true));
+    const off = onVaaniReady(() => {
+      vaaniReadyRef.current = true;
+      setVaaniReady(true);
+    });
     return off;
   }, []);
 
@@ -220,7 +224,7 @@ export default function CasterPage() {
     setTimeout(() => vision.start(), 500);
     if (islListening) {
       audio.start(async (b64, mime) => {
-        if (!vaaniReady) return;
+        if (!vaaniReadyRef.current) return;
         const now = Date.now();
         if (now - lastVaaniTs.current < 4000) return;
         lastVaaniTs.current = now;

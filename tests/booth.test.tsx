@@ -1,0 +1,99 @@
+// Drives the real caster page in a simulated browser, with fake camera, microphone and Gemini.
+import { Window } from "happy-dom";
+import { test, afterEach } from "node:test";
+import assert from "node:assert/strict";
+
+const SPEED = 100; // run the app's timers 100x faster
+const win = new Window({
+  url: "http://localhost/caster",
+  settings: { disableIframePageLoading: true }, // never load the real avatar page
+});
+const realSetTimeout = globalThis.setTimeout;
+const realSetInterval = globalThis.setInterval;
+const sleep = (ms: number) => new Promise((resolve) => realSetTimeout(resolve, ms));
+
+class FakeTrack extends EventTarget {
+  live = true;
+  stop() { this.live = false; }
+}
+class FakeStream {
+  tracks = [new FakeTrack()];
+  getTracks() { return this.tracks; }
+}
+class FakeRecorder {
+  static isTypeSupported() { return true; }
+  state = "inactive";
+  ondataavailable?: (e: { data: Blob }) => void;
+  onstop?: () => void;
+  start() { this.state = "recording"; }
+  stop() {
+    if (this.state !== "recording") return;
+    this.state = "inactive";
+    this.ondataavailable?.({ data: new win.Blob(["x".repeat(4096)]) as unknown as Blob });
+    this.onstop?.();
+  }
+}
+class FakeSocket extends EventTarget {
+  readyState = 1;
+  send() {}
+  close() {}
+}
+
+let camera: FakeStream;
+let microphone: FakeStream;
+let audioCalls = 0;
+
+Object.defineProperty(win.HTMLMediaElement.prototype, "srcObject", { set() {}, configurable: true });
+Object.assign(win.navigator, {
+  mediaDevices: {
+    getUserMedia: async (c: { audio: unknown }) => (c.audio ? (microphone = new FakeStream()) : (camera = new FakeStream())),
+  },
+});
+Object.assign(win, {
+  speechSynthesis: { getVoices: () => [{ name: "Daniel", lang: "en" }], speak() {}, cancel() {}, resume() {} },
+});
+Object.assign(globalThis, {
+  window: win, document: win.document, HTMLElement: win.HTMLElement, FileReader: win.FileReader, Blob: win.Blob,
+  HTMLIFrameElement: win.HTMLIFrameElement,
+  SpeechSynthesisUtterance: class {},
+  MediaRecorder: FakeRecorder,
+  WebSocket: FakeSocket,
+  setTimeout: (f: () => void, ms = 0) => realSetTimeout(f, ms / SPEED),
+  setInterval: (f: () => void, ms = 0) => realSetInterval(f, ms / SPEED),
+  fetch: async (_url: unknown, init: { body: string }) => {
+    if (init.body.includes("audio chunk")) audioCalls++;
+    return Response.json({ candidates: [{ content: { parts: [{ text: "FOUR" }] } }] });
+  },
+});
+Object.defineProperty(globalThis, "navigator", { value: win.navigator, configurable: true });
+process.env.NEXT_PUBLIC_GEMINI_API_KEY = "test";
+
+const { createRoot } = await import("react-dom/client");
+const { default: CasterPage } = await import("../src/app/caster/page");
+
+let unmount = () => {};
+afterEach(() => unmount());
+
+async function openBooth() {
+  audioCalls = 0;
+  const host = win.document.createElement("div");
+  win.document.body.append(host);
+  const root = createRoot(host as unknown as HTMLElement);
+  unmount = () => { root.unmount(); host.remove(); };
+  root.render(<CasterPage />);
+  await sleep(50);
+  const start = [...host.querySelectorAll("button")].find((b) => b.textContent.includes("START THE BOOTH"));
+  return { host, start: () => start!.click() };
+}
+const avatarReady = () =>
+  win.dispatchEvent(new win.MessageEvent("message", { data: { type: "vaani.embed-ready" } }));
+
+test("signing works when the avatar finishes loading after the booth starts", async () => {
+  const booth = await openBooth();
+  booth.start();
+  await sleep(100);
+  assert.equal(audioCalls, 0);
+  avatarReady();
+  await sleep(400);
+  assert.ok(audioCalls > 0, "no audio was sent for signing");
+});
