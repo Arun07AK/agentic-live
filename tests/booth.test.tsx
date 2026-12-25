@@ -47,7 +47,10 @@ class FakeSocket extends EventTarget {
   readyState = 1;
   constructor(readonly url: string) {
     super();
-    sockets.push(this);
+    realSetTimeout(() => {
+      this.dispatchEvent(new Event("open"));
+      sockets.push(this);
+    }, 0);
   }
   send() {}
   close() {}
@@ -55,6 +58,8 @@ class FakeSocket extends EventTarget {
 
 let camera: FakeStream;
 let microphone: FakeStream;
+let cameraError: Error | null = null; // set to make the browser refuse the camera
+let microphoneAsked = false;
 let audioCalls = 0;
 let shared: { url: string }[] = [];
 
@@ -67,7 +72,14 @@ Object.assign(win.HTMLCanvasElement.prototype, {
 Object.assign(win.navigator, {
   share: async (invite: { url: string }) => { shared.push(invite); },
   mediaDevices: {
-    getUserMedia: async (c: { audio: unknown }) => (c.audio ? (microphone = new FakeStream()) : (camera = new FakeStream())),
+    getUserMedia: async (c: { audio: unknown }) => {
+      if (c.audio) {
+        microphoneAsked = true;
+        return (microphone = new FakeStream());
+      }
+      if (cameraError) throw cameraError;
+      return (camera = new FakeStream());
+    },
   },
 });
 Object.assign(win, {
@@ -165,4 +177,16 @@ test("the counter shows requests, not agent cards, and returns to zero after Sto
   await until(() => shown() > 6, "the counter never passed the number of agent cards");
   booth.press("STOP");
   await until(() => shown() === 0, "the counter never came back down");
+});
+
+test("a refused camera is explained, and Start works once it is allowed", async () => {
+  const booth = await openBooth();
+  const warning = () => booth.host.querySelector("[role=alert]")?.textContent ?? "";
+  cameraError = new DOMException("Permission denied", "NotAllowedError");
+  microphoneAsked = false;
+  booth.start();
+  await until(() => warning().includes("camera is blocked"), "nothing was shown").finally(() => { cameraError = null; });
+  assert.equal(microphoneAsked, false);
+  booth.start();
+  await until(() => booth.host.textContent.includes("STOP") && warning() === "", "the booth did not start");
 });

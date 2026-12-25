@@ -50,6 +50,17 @@ const AGENT_MODELS: Record<string, string> = {
   "ISL Listener": "live-2.5",
 };
 
+/** Why the picture did not start, in words the person at the booth can act on. */
+function startProblem(source: "camera" | "screen", e: unknown): string {
+  const { name, message } = e instanceof Error ? e : { name: "", message: String(e) };
+  if (name === "NotAllowedError")
+    return source === "camera"
+      ? "The camera is blocked. Allow it for this site in your browser, then press Start again."
+      : "Screen sharing was not allowed. Press Start again and pick a screen or tab.";
+  if (name === "NotFoundError") return "No camera was found. Connect one, or set Src to Screen.";
+  return `The ${source} did not start: ${message}`;
+}
+
 export default function CasterPage() {
   const [room, setRoom] = useState("ipl-room");
   const [persona, setPersona] = useState<Persona>("bhogle");
@@ -63,6 +74,7 @@ export default function CasterPage() {
   const [shareToast, setShareToast] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [roomTaken, setRoomTaken] = useState(false);
+  const [startError, setStartError] = useState("");
 
   useEffect(() => {
     const off = onSpeechStateChange(setIsSpeaking);
@@ -222,9 +234,15 @@ export default function CasterPage() {
   }, [stream, vision.state, captureFrame, log, mode]);
 
   const handleStart = async () => {
+    setStartError("");
     await primeTTS();
-    if (source === "camera") await camera.start("environment");
-    else await screen.start();
+    try {
+      if (source === "camera") await camera.start("environment");
+      else await screen.start();
+    } catch (e) {
+      setStartError(startProblem(source, e));
+      return;
+    }
     setTimeout(() => vision.start(), 500);
     if (islListening) {
       audio.start(async (b64, mime) => {
@@ -411,10 +429,11 @@ export default function CasterPage() {
         </div>
       </div>
 
+      {startError && <Warning>{startError}</Warning>}
       {roomTaken && (
-        <p role="alert" className="mx-4 mt-4 px-4 py-3 rounded-md border border-red-500/40 bg-red-500/15 text-sm text-red-300">
+        <Warning>
           Another booth is live in the room “{room}”, so viewers do not get your lines. Type a different room name above.
-        </p>
+        </Warning>
       )}
 
       {/* MAIN GRID */}
@@ -620,6 +639,14 @@ export default function CasterPage() {
         </aside>
       </div>
     </main>
+  );
+}
+
+function Warning({ children }: { children: React.ReactNode }) {
+  return (
+    <p role="alert" className="mx-4 mt-4 px-4 py-3 rounded-md border border-red-500/40 bg-red-500/15 text-sm text-red-300">
+      {children}
+    </p>
   );
 }
 
