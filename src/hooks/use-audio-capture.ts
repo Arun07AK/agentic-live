@@ -28,6 +28,7 @@ export function useAudioCapture(): UseAudioCaptureResult {
   const chunksRef = useRef<Blob[]>([]);
   const callbackRef = useRef<((b64: string, mime: string) => void) | null>(null);
   const stoppingRef = useRef(false);
+  const attemptRef = useRef(0); // goes up at each start and stop
 
   const pickMime = (): string => {
     const candidates = [
@@ -96,6 +97,7 @@ export function useAudioCapture(): UseAudioCaptureResult {
   }, []);
 
   const start = useCallback(async (onChunk: (b64: string, mime: string) => void) => {
+    const attempt = ++attemptRef.current;
     callbackRef.current = onChunk;
     stoppingRef.current = false;
     setError(null);
@@ -104,11 +106,17 @@ export function useAudioCapture(): UseAudioCaptureResult {
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         video: false,
       });
+      if (attemptRef.current !== attempt) {
+        // Stop was pressed while the browser was still asking for the microphone.
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
       const mime = pickMime();
       setState("recording");
       startRecorderCycle(mime);
     } catch (e) {
+      if (attemptRef.current !== attempt) return;
       const msg = e instanceof Error ? e.message : String(e);
       setError(msg);
       setState("error");
@@ -116,6 +124,7 @@ export function useAudioCapture(): UseAudioCaptureResult {
   }, [startRecorderCycle]);
 
   const stop = useCallback(() => {
+    attemptRef.current++;
     stoppingRef.current = true;
     callbackRef.current = null;
     try {

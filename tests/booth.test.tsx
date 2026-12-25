@@ -60,6 +60,7 @@ let camera: FakeStream;
 let microphone: FakeStream;
 let cameraError: Error | null = null; // set to make the browser refuse the camera
 let microphoneAsked = false;
+let microphonePrompt: Promise<void> | null = null; // set to leave the permission question open
 let audioCalls = 0;
 let shared: { url: string }[] = [];
 
@@ -75,6 +76,7 @@ Object.assign(win.navigator, {
     getUserMedia: async (c: { audio: unknown }) => {
       if (c.audio) {
         microphoneAsked = true;
+        await microphonePrompt;
         return (microphone = new FakeStream());
       }
       if (cameraError) throw cameraError;
@@ -189,4 +191,29 @@ test("a refused camera is explained, and Start works once it is allowed", async 
   assert.equal(microphoneAsked, false);
   booth.start();
   await until(() => booth.host.textContent.includes("STOP") && warning() === "", "the booth did not start");
+});
+
+test("a microphone allowed only after Stop is switched off again, also when the booth was restarted", async () => {
+  for (const restart of [false, true]) {
+    const booth = await openBooth();
+    const answer = Promise.withResolvers<void>();
+    microphonePrompt = answer.promise;
+    microphoneAsked = false;
+    booth.start();
+    await until(() => microphoneAsked && booth.host.textContent.includes("STOP"), "the booth did not start");
+    booth.press("STOP");
+    await until(() => booth.host.textContent.includes("START THE BOOTH"), "the booth did not stop");
+    microphonePrompt = null;
+    const before = microphone;
+    if (restart) {
+      booth.start();
+      await until(() => microphone !== before, "the restarted booth has no microphone");
+    }
+    const current = microphone;
+    answer.resolve();
+    await until(() => microphone !== current, "the first question was never answered");
+    await until(() => !microphone.tracks[0].live, "the late microphone stayed on");
+    if (restart) assert.equal(current.tracks[0].live, true);
+    unmount();
+  }
 });
