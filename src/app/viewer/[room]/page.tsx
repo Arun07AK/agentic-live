@@ -2,7 +2,7 @@
 
 import { useEffect, useState, use, useRef } from "react";
 import usePartySocket from "partysocket/react";
-import { LANGUAGES, type Language } from "@/lib/agents/prompts";
+import { LANGUAGES, captionAction, type Language } from "@/lib/agents/prompts";
 import { runTranslatorAgent } from "@/lib/agents/sidecar";
 
 const PARTY_HOST = process.env.NEXT_PUBLIC_PARTYKIT_HOST ?? "127.0.0.1:1999";
@@ -24,7 +24,9 @@ export default function ViewerPage({ params }: { params: Promise<{ room: string 
 
   async function processLine(raw: Caption) {
     const target = langRef.current;
-    if (target === "hinglish" || target === "english" || !apiKey) {
+    const action = captionAction(raw.lang, target);
+    if (action === "ignore") return;
+    if (action === "show" || !apiKey) {
       setCaptions((prev) => [...prev.slice(-30), raw]);
       return;
     }

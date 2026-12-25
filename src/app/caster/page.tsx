@@ -10,6 +10,8 @@ import {
   visionPrompt,
   PERSONA_LABELS,
   MODE_LABELS,
+  PRIMARY_BROADCAST_LANG,
+  BROADCAST_LANGUAGES,
   type Persona,
   type Mode,
 } from "@/lib/agents/prompts";
@@ -30,8 +32,6 @@ const PARTY_HOST =
   process.env.NEXT_PUBLIC_PARTYKIT_HOST ?? "127.0.0.1:1999";
 const FRAME_INTERVAL_MS = 1000;
 const STAT_INTERVAL_MS = 8000;
-const PRIMARY_BROADCAST_LANG = "hinglish";
-const BROADCAST_LANGUAGES = ["english", "hindi", "tamil"] as const;
 
 type AgentLog = {
   agent: string;
@@ -155,13 +155,13 @@ export default function CasterPage() {
 
       BROADCAST_LANGUAGES.forEach((lang) => {
         runTranslatorAgent(apiKey, finalLine, lang)
+          .catch(() => "")
           .then((translated) => {
-            if (!translated) return;
+            // Viewers only show their own language, so a failed translation sends the original.
             socket.send(
-              JSON.stringify({ type: "commentary", text: translated, lang, ts: Date.now() })
+              JSON.stringify({ type: "commentary", text: translated || finalLine, lang, tag: director.tag, ts: Date.now() })
             );
-          })
-          .catch(() => {});
+          });
       });
       log("Translator", "ok", `${BROADCAST_LANGUAGES.length} langs broadcasting`);
     },
