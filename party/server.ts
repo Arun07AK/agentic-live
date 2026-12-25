@@ -33,9 +33,7 @@ export default class IPLRoom implements Party.Server {
       live: true,
     });
     // Notify caster that a new viewer joined
-    this.room.broadcast(
-      JSON.stringify({ type: "join", sender: conn.id, ts: Date.now() })
-    );
+    this.sendToAll(JSON.stringify({ type: "join", sender: conn.id, ts: Date.now() }));
   }
 
   onClose(conn: Party.Connection) {
@@ -60,16 +58,21 @@ export default class IPLRoom implements Party.Server {
     switch (msg?.type) {
       case "reaction":
         if (!REACTIONS.includes(msg.emoji as string)) return;
-        return this.room.broadcast(JSON.stringify({ type: "reaction", emoji: msg.emoji, ts: Number(msg.ts), sender: sender.id }));
+        return this.sendToAll(JSON.stringify({ type: "reaction", emoji: msg.emoji, ts: Number(msg.ts), sender: sender.id }));
       case "lang":
         if (!Object.keys(LANGUAGES).includes(msg.lang as string)) return;
-        return this.room.broadcast(JSON.stringify({ type: "lang", lang: msg.lang, sender: sender.id }));
+        return this.sendToAll(JSON.stringify({ type: "lang", lang: msg.lang, sender: sender.id }));
       case "commentary":
         if (typeof msg.text !== "string" || typeof msg.lang !== "string") return;
       // falls through
       case "scoreboard":
-        if (this.isLiveBooth(guest, sender)) this.room.broadcast(message);
+        if (this.isLiveBooth(guest, sender)) this.sendToAll(message);
     }
+  }
+
+  /** To every open connection in turn, rather than by id as room.broadcast does. */
+  private sendToAll(message: string) {
+    for (const conn of this.guests.keys()) conn.send(message);
   }
 
   /** True if this guest owns the room, or can take it now. Tells a booth when its answer changes. */

@@ -7,36 +7,43 @@ import IPLRoom from "../party/server";
 const realNow = Date.now;
 let now: number;
 let server: IPLRoom;
-let everyoneGot: Record<string, unknown>[];
+let guest: ReturnType<typeof join>; // someone who is always in the room
 const BOOTH_A = "a".repeat(32);
 const BOOTH_B = "b".repeat(32);
 
 beforeEach(() => {
   now = 1_000_000;
   Date.now = () => now;
-  everyoneGot = [];
-  server = new IPLRoom({ broadcast: (m: string) => everyoneGot.push(JSON.parse(m)) } as unknown as Party.Room);
+  connections.clear();
+  server = new IPLRoom({ broadcast: (m: string) => connections.forEach((c) => c.send(m)) } as unknown as Party.Room);
+  guest = join();
 });
 afterEach(() => {
   Date.now = realNow;
 });
 
+const connections = new Map<string, Party.Connection>(); // by id, as PartyKit keeps them
 let ids = 0;
-function join(secret?: string) {
-  const told: Record<string, unknown>[] = [];
-  const conn = { id: `c${++ids}`, send: (m: string) => told.push(JSON.parse(m)) } as unknown as Party.Connection;
-  const url = `http://party.test/parties/main/ipl-room?_pk=${conn.id}${secret ? `&caster=${secret}` : ""}`;
+function join(secret?: string, id = `c${++ids}`) {
+  const got: Record<string, unknown>[] = [];
+  const conn = { id, send: (m: string) => got.push(JSON.parse(m)) } as unknown as Party.Connection;
+  const url = `http://party.test/parties/main/ipl-room?_pk=${id}${secret ? `&caster=${secret}` : ""}`;
+  connections.set(id, conn);
   server.onConnect(conn, { request: new Request(url) } as unknown as Party.ConnectionContext);
-  everyoneGot = [];
   return {
-    id: conn.id,
-    told,
-    leave: () => server.onClose?.(conn),
-    /** Sends one message and returns what the whole room received because of it. */
+    id,
+    got,
+    /** What the room told this booth about itself. */
+    told: () => got.filter((m) => m.type === "booth"),
+    leave() {
+      connections.delete(id);
+      server.onClose(conn);
+    },
+    /** Sends one message and returns what the others in the room received because of it. */
     say(msg: unknown) {
-      everyoneGot = [];
+      const before = guest.got.length;
       server.onMessage(typeof msg === "string" ? msg : JSON.stringify(msg), conn);
-      return everyoneGot;
+      return guest.got.slice(before);
     },
   };
 }
@@ -69,9 +76,9 @@ test("the first booth to send a line keeps the room, and the other booth is told
   first.say(line);
   assert.deepEqual(second.say(line), []);
   assert.deepEqual(second.say(line), []);
-  assert.deepEqual(second.told, [{ type: "booth", live: false }]);
+  assert.deepEqual(second.told(), [{ type: "booth", live: false }]);
   assert.deepEqual(first.say(line), [line]);
-  assert.deepEqual(first.told, []);
+  assert.deepEqual(first.told(), []);
 });
 
 test("a booth keeps its room across a reload and gives it up two minutes after it leaves", () => {
@@ -88,7 +95,7 @@ test("a booth keeps its room across a reload and gives it up two minutes after i
   reloaded.leave();
   now += 120_000;
   assert.deepEqual(second.say(line), [line]);
-  assert.deepEqual(second.told.at(-1), { type: "booth", live: true });
+  assert.deepEqual(second.told().at(-1), { type: "booth", live: true });
 });
 
 test("messages that are broken, unknown or too long are dropped", () => {
@@ -109,4 +116,16 @@ test("one connection cannot flood the room, and may go on after a pause", () => 
   assert.equal(other.say(react).length, 1);
   now += 10_000;
   assert.equal(viewer.say(react).length, 1);
+});
+
+test("each viewer's connection is its own, even if two have the same id", () => {
+  const booth = join(BOOTH_A);
+  const one = join(undefined, "same");
+  const two = join(undefined, "same");
+  const lines = (viewer: typeof one) => viewer.got.filter((m) => m.type === "commentary").length;
+  booth.say(line);
+  assert.deepEqual([lines(one), lines(two)], [1, 1]);
+  two.leave();
+  booth.say(line);
+  assert.deepEqual([lines(one), lines(two)], [2, 1]);
 });
