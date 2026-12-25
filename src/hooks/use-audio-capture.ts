@@ -6,7 +6,7 @@ export type AudioCaptureState = "idle" | "recording" | "error";
 
 export type UseAudioCaptureResult = {
   state: AudioCaptureState;
-  error: string | null;
+  error: unknown; // why the microphone did not start, when state is "error"
   start: (onChunk: (base64: string, mimeType: string) => void) => Promise<void>;
   stop: () => void;
 };
@@ -22,12 +22,13 @@ const CHUNK_INTERVAL_MS = 6000;
  */
 export function useAudioCapture(): UseAudioCaptureResult {
   const [state, setState] = useState<AudioCaptureState>("idle");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const callbackRef = useRef<((b64: string, mime: string) => void) | null>(null);
   const stoppingRef = useRef(false);
+  const attemptRef = useRef(0); // goes up at each start and stop
 
   const pickMime = (): string => {
     const candidates = [
@@ -96,6 +97,7 @@ export function useAudioCapture(): UseAudioCaptureResult {
   }, []);
 
   const start = useCallback(async (onChunk: (b64: string, mime: string) => void) => {
+    const attempt = ++attemptRef.current;
     callbackRef.current = onChunk;
     stoppingRef.current = false;
     setError(null);
@@ -104,18 +106,24 @@ export function useAudioCapture(): UseAudioCaptureResult {
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         video: false,
       });
+      if (attemptRef.current !== attempt) {
+        // Stop was pressed while the browser was still asking for the microphone.
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
       const mime = pickMime();
       setState("recording");
       startRecorderCycle(mime);
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      setError(msg);
+      if (attemptRef.current !== attempt) return;
+      setError(e);
       setState("error");
     }
   }, [startRecorderCycle]);
 
   const stop = useCallback(() => {
+    attemptRef.current++;
     stoppingRef.current = true;
     callbackRef.current = null;
     try {

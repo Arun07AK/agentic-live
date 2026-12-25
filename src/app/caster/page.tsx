@@ -7,9 +7,11 @@ import { useCamera } from "@/hooks/use-camera";
 import { useScreenCapture } from "@/hooks/use-screen-capture";
 import { useVisionPoll } from "@/lib/gemini/use-vision-poll";
 import {
-  visionPrompt,
   PERSONA_LABELS,
   MODE_LABELS,
+  PRIMARY_BROADCAST_LANG,
+  BROADCAST_LANGUAGES,
+  CALLS_PER_MINUTE,
   type Persona,
   type Mode,
 } from "@/lib/agents/prompts";
@@ -19,19 +21,18 @@ import {
   runCrowdAgent,
   runTranslatorAgent,
   runAudioToISL,
-  type StatJSON,
-  type DirectorJSON,
-} from "@/lib/agents/sidecar";
+  requestsInLastMinute,
+} from "@/lib/agents/client";
+import type { StatJSON, DirectorJSON } from "@/lib/agents/sidecar";
 import { useAudioCapture } from "@/hooks/use-audio-capture";
 import { VAANI_EMBED_URL, signWithVaani, onVaaniReady, resetVaani } from "@/lib/vaani/bridge";
+import { casterSecret } from "@/lib/caster-secret";
 import { speak, stopSpeaking, primeTTS, onSpeechStateChange } from "@/lib/audio/tts";
 
 const PARTY_HOST =
   process.env.NEXT_PUBLIC_PARTYKIT_HOST ?? "127.0.0.1:1999";
 const FRAME_INTERVAL_MS = 1000;
 const STAT_INTERVAL_MS = 8000;
-const PRIMARY_BROADCAST_LANG = "hinglish";
-const BROADCAST_LANGUAGES = ["english", "hindi", "tamil"] as const;
 
 type AgentLog = {
   agent: string;
@@ -49,8 +50,27 @@ const AGENT_MODELS: Record<string, string> = {
   "ISL Listener": "live-2.5",
 };
 
+/** Why the picture or the sound did not start, in words the person at the booth can act on. */
+function startProblem(source: "camera" | "screen" | "microphone", e: unknown): string {
+  const { name, message } = e instanceof Error ? e : { name: "", message: String(e) };
+  if (source === "microphone") {
+    const why =
+      name === "NotAllowedError"
+        ? "The microphone is blocked. Allow it for this site in your browser, then press Stop and Start again."
+        : name === "NotFoundError"
+          ? "No microphone was found."
+          : `The microphone did not start: ${message}.`;
+    return `${why} The commentary goes on, but the avatar cannot sign the match sound.`;
+  }
+  if (name === "NotAllowedError")
+    return source === "camera"
+      ? "The camera is blocked. Allow it for this site in your browser, then press Start again."
+      : "Screen sharing was not allowed. Press Start again and pick a screen or tab.";
+  if (name === "NotFoundError") return "No camera was found. Connect one, or set Src to Screen.";
+  return `The ${source} did not start: ${message}`;
+}
+
 export default function CasterPage() {
-  const apiKey = process.env.NEXT_PUBLIC_GEMINI_API_KEY ?? "";
   const [room, setRoom] = useState("ipl-room");
   const [persona, setPersona] = useState<Persona>("bhogle");
   const [mode, setMode] = useState<Mode>("screen");
@@ -59,8 +79,11 @@ export default function CasterPage() {
   const [reactions, setReactions] = useState<{ emoji: string; ts: number }[]>([]);
   const [scoreboard, setScoreboard] = useState<StatJSON | null>(null);
   const [vaaniReady, setVaaniReady] = useState(false);
+  const vaaniReadyRef = useRef(false);
   const [shareToast, setShareToast] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [roomTaken, setRoomTaken] = useState(false);
+  const [startError, setStartError] = useState("");
 
   useEffect(() => {
     const off = onSpeechStateChange(setIsSpeaking);
@@ -75,6 +98,7 @@ export default function CasterPage() {
   const lastDirectorTs = useRef(Date.now());
   const lastVaaniTs = useRef(0);
   const visionDraftRef = useRef("");
+  const stopCount = useRef(0); // work that began before the latest Stop is dropped when it comes back
 
   const camera = useCamera();
   const screen = useScreenCapture();
@@ -89,9 +113,12 @@ export default function CasterPage() {
   const socket = usePartySocket({
     host: PARTY_HOST,
     room,
+    query: () => ({ caster: casterSecret() }),
+    onOpen: () => setRoomTaken(false),
     onMessage(e) {
       try {
         const msg = JSON.parse(e.data);
+        if (msg.type === "booth") setRoomTaken(!msg.live);
         if (msg.type === "reaction") {
           setReactions((prev) => [...prev.slice(-50), { emoji: msg.emoji, ts: msg.ts }]);
         }
@@ -100,7 +127,10 @@ export default function CasterPage() {
   });
 
   useEffect(() => {
-    const off = onVaaniReady(() => setVaaniReady(true));
+    const off = onVaaniReady(() => {
+      vaaniReadyRef.current = true;
+      setVaaniReady(true);
+    });
     return off;
   }, []);
 
@@ -111,6 +141,8 @@ export default function CasterPage() {
       const draft = text.trim();
       if (!draft) return;
       log("Vision", "ok", draft);
+      const startedAt = stopCount.current;
+      const stopped = () => stopCount.current !== startedAt;
 
       const secondsSinceLast = (Date.now() - lastDirectorTs.current) / 1000;
       const recentEmojis = reactions
@@ -118,14 +150,15 @@ export default function CasterPage() {
         .map((r) => r.emoji);
 
       const [crowd, _scorePromise] = await Promise.all([
-        runCrowdAgent(apiKey, recentEmojis).catch(() => ""),
+        runCrowdAgent(recentEmojis).catch(() => ""),
         Promise.resolve(),
       ]);
+      if (stopped()) return;
       if (crowd) log("Crowd", "ok", crowd);
 
       let director: DirectorJSON;
       try {
-        director = await runDirectorAgent(apiKey, {
+        director = await runDirectorAgent({
           visionDraft: draft,
           stat: scoreboard,
           crowd,
@@ -137,7 +170,7 @@ export default function CasterPage() {
         director = { action: "APPROVE", line: draft, tag: "NEUTRAL" };
       }
 
-      if (director.action === "HOLD") return;
+      if (stopped() || director.action === "HOLD") return;
       lastDirectorTs.current = Date.now();
       const finalLine = director.line || draft;
 
@@ -154,18 +187,19 @@ export default function CasterPage() {
       );
 
       BROADCAST_LANGUAGES.forEach((lang) => {
-        runTranslatorAgent(apiKey, finalLine, lang)
+        runTranslatorAgent(finalLine, lang)
+          .catch(() => "")
           .then((translated) => {
-            if (!translated) return;
+            if (stopped()) return;
+            // Viewers only show their own language, so a failed translation sends the original.
             socket.send(
-              JSON.stringify({ type: "commentary", text: translated, lang, ts: Date.now() })
+              JSON.stringify({ type: "commentary", text: translated || finalLine, lang, tag: director.tag, ts: Date.now() })
             );
-          })
-          .catch(() => {});
+          });
       });
       log("Translator", "ok", `${BROADCAST_LANGUAGES.length} langs broadcasting`);
     },
-    [apiKey, reactions, scoreboard, socket, vaaniReady, log, persona]
+    [reactions, scoreboard, socket, vaaniReady, log, persona]
   );
 
   const captureFrame = useCallback((): string | null => {
@@ -181,8 +215,8 @@ export default function CasterPage() {
   }, []);
 
   const vision = useVisionPoll({
-    apiKey,
-    systemInstruction: visionPrompt(persona, mode),
+    persona,
+    mode,
     getFrame: captureFrame,
     onCommentary: (text) => onVisionTranscript(text, true),
     onError: (msg) => log("Vision", "err", msg.slice(0, 80)),
@@ -203,7 +237,7 @@ export default function CasterPage() {
       if (!b64) return;
       log("Stat", "wait", "OCR scoreboard...");
       try {
-        const stat = await runStatAgent(apiKey, b64);
+        const stat = await runStatAgent(b64);
         setScoreboard(stat);
         log("Stat", "ok", stat.score ?? `confidence ${stat.confidence}`);
       } catch (e) {
@@ -211,25 +245,32 @@ export default function CasterPage() {
       }
     }, STAT_INTERVAL_MS);
     return () => clearInterval(tickStat);
-  }, [stream, vision.state, captureFrame, apiKey, log, mode]);
+  }, [stream, vision.state, captureFrame, log, mode]);
 
   const handleStart = async () => {
+    setStartError("");
     await primeTTS();
-    if (source === "camera") await camera.start("environment");
-    else await screen.start();
+    try {
+      if (source === "camera") await camera.start("environment");
+      else await screen.start();
+    } catch (e) {
+      setStartError(startProblem(source, e));
+      return;
+    }
     setTimeout(() => vision.start(), 500);
     if (islListening) {
       audio.start(async (b64, mime) => {
-        if (!vaaniReady) return;
+        if (!vaaniReadyRef.current) return;
         const now = Date.now();
         if (now - lastVaaniTs.current < 4000) return;
         lastVaaniTs.current = now;
+        const startedAt = stopCount.current;
         log("ISL Listener", "wait", "transcribing audio...");
         try {
-          const gloss = await runAudioToISL(apiKey, b64, mime);
+          const gloss = await runAudioToISL(b64, mime);
           if (gloss) {
             log("ISL Listener", "ok", gloss);
-            signWithVaani(vaaniIframeRef.current, gloss);
+            if (stopCount.current === startedAt) signWithVaani(vaaniIframeRef.current, gloss);
           } else {
             log("ISL Listener", "ok", "(silence)");
           }
@@ -240,13 +281,25 @@ export default function CasterPage() {
     }
   };
 
-  const handleStop = () => {
-    vision.stop();
-    camera.stop();
-    screen.stop();
-    audio.stop();
+  const { state: visionState, stop: stopVision } = vision;
+  const { stop: stopAudio } = audio;
+  const stopAgents = useCallback(() => {
+    stopCount.current++;
+    stopVision();
+    stopAudio();
     stopSpeaking();
     resetVaani(vaaniIframeRef.current);
+  }, [stopVision, stopAudio]);
+
+  // The picture can end outside the app: the browser's "Stop sharing" button, or an unplugged camera.
+  useEffect(() => {
+    if (!stream && visionState === "running") stopAgents();
+  }, [stream, visionState, stopAgents]);
+
+  const handleStop = () => {
+    stopAgents();
+    camera.stop();
+    screen.stop();
   };
 
   const handleShare = async () => {
@@ -272,9 +325,11 @@ export default function CasterPage() {
   };
 
   const recentReactionCount = reactions.filter((r) => Date.now() - r.ts < 5000).length;
-  const recentApiCalls = Object.values(agentLogs).filter(
-    (l) => Date.now() - l.ts < 60_000 && l.status !== "wait"
-  ).length;
+  const [recentApiCalls, setRecentApiCalls] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setRecentApiCalls(requestsInLastMinute()), 1000);
+    return () => clearInterval(timer);
+  }, []);
   const [viewerUrl, setViewerUrl] = useState("");
   useEffect(() => {
     setViewerUrl(`${window.location.origin}/viewer/${room}`);
@@ -389,6 +444,14 @@ export default function CasterPage() {
           </div>
         </div>
       </div>
+
+      {startError && <Warning>{startError}</Warning>}
+      {audio.state === "error" && <Warning>{startProblem("microphone", audio.error)}</Warning>}
+      {roomTaken && (
+        <Warning>
+          Another booth is live in the room “{room}”, so viewers do not get your lines. Type a different room name above.
+        </Warning>
+      )}
 
       {/* MAIN GRID */}
       <div className="grid grid-cols-12 gap-4 p-4">
@@ -531,11 +594,11 @@ export default function CasterPage() {
             </div>
             <div className="border border-zinc-900 bg-zinc-950 rounded-md p-3">
               <div className="font-mono text-[10px] uppercase tracking-[0.2em] text-zinc-500 mb-1">Gemini Req / Min</div>
-              <div className={`text-3xl font-black tracking-[-0.04em] leading-none ${recentApiCalls > 10 ? "text-amber-400" : "text-emerald-400"}`} style={{ fontFamily: fontDisplay, fontStretch: "75%" }}>
+              <div className={`text-3xl font-black tracking-[-0.04em] leading-none ${recentApiCalls > CALLS_PER_MINUTE * 0.8 ? "text-amber-400" : "text-emerald-400"}`} style={{ fontFamily: fontDisplay, fontStretch: "75%" }}>
                 {recentApiCalls}
               </div>
               <div className="mt-2.5 font-mono text-[10px] uppercase tracking-wider text-zinc-500">
-                budget · 2000/min · paid tier
+                budget · {CALLS_PER_MINUTE}/min · paid tier
               </div>
             </div>
           </div>
@@ -593,6 +656,14 @@ export default function CasterPage() {
         </aside>
       </div>
     </main>
+  );
+}
+
+function Warning({ children }: { children: React.ReactNode }) {
+  return (
+    <p role="alert" className="mx-4 mt-4 px-4 py-3 rounded-md border border-red-500/40 bg-red-500/15 text-sm text-red-300">
+      {children}
+    </p>
   );
 }
 

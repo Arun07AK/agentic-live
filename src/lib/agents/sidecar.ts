@@ -1,17 +1,29 @@
-// Sidecar agents (Stat / Director / Crowd / Translator) — Gemini Flash REST calls.
-// The Vision agent is the persistent Gemini Live WebSocket session, handled separately.
+// All Gemini calls: Vision, Stat, Director, Crowd, Translator and ISL Listener.
+// Server only, because the key is here. Pages call them through ./client.
 
+import "server-only"; // the build fails if browser code imports this file
 import { GoogleGenAI } from "@google/genai";
 import {
   STAT_PROMPT,
   DIRECTOR_PROMPT,
   CROWD_PROMPT,
   translatorPrompt,
+  visionPrompt,
+  type Mode,
+  type Persona,
 } from "./prompts";
 
 const FLASH_MODEL = "gemini-2.5-flash";
 
-function client(apiKey: string) {
+// The second name is the old one, so existing deployments keep working. It is looked up by name
+// at run time: written as process.env.NEXT_PUBLIC_..., the build would copy its value into files.
+const KEY_NAMES = ["GEMINI_API_KEY", "NEXT_PUBLIC_GEMINI_API_KEY"];
+
+export class MissingKeyError extends Error {}
+
+function client() {
+  const apiKey = KEY_NAMES.map((name) => process.env[name]).find(Boolean);
+  if (!apiKey) throw new MissingKeyError("GEMINI_API_KEY is not set");
   return new GoogleGenAI({ apiKey });
 }
 
@@ -39,12 +51,35 @@ const safeParseJSON = <T>(s: string, fallback: T): T => {
   }
 };
 
+/** Vision Agent: takes a base64 JPEG frame, returns one line of commentary, or "" for silence. */
+export async function runVisionAgent(
+  persona: Persona,
+  mode: Mode,
+  frameBase64: string
+): Promise<string> {
+  const ai = client();
+  const result = await ai.models.generateContent({
+    model: FLASH_MODEL,
+    config: { systemInstruction: visionPrompt(persona, mode), temperature: 0.9 },
+    contents: [
+      {
+        role: "user",
+        parts: [
+          { inlineData: { mimeType: "image/jpeg", data: frameBase64 } },
+          { text: "What just happened? One short Hinglish line, max 12 words. If nothing notable, reply with exactly: SILENCE" },
+        ],
+      },
+    ],
+  });
+  const text = (result.text ?? "").trim();
+  return /^silence/i.test(text) ? "" : text;
+}
+
 /** Stat Agent: takes a base64 JPEG frame, returns scoreboard JSON. */
 export async function runStatAgent(
-  apiKey: string,
   frameBase64: string
 ): Promise<StatJSON> {
-  const ai = client(apiKey);
+  const ai = client();
   const result = await ai.models.generateContent({
     model: FLASH_MODEL,
     config: { systemInstruction: STAT_PROMPT, responseMimeType: "application/json" },
@@ -63,7 +98,6 @@ export async function runStatAgent(
 
 /** Director Agent: decides whether the Vision draft goes out. */
 export async function runDirectorAgent(
-  apiKey: string,
   args: {
     visionDraft: string;
     stat: StatJSON | null;
@@ -71,7 +105,7 @@ export async function runDirectorAgent(
     secondsSinceLast: number;
   }
 ): Promise<DirectorJSON> {
-  const ai = client(apiKey);
+  const ai = client();
   const userMsg = JSON.stringify({
     vision_draft: args.visionDraft,
     stat: args.stat,
@@ -92,11 +126,10 @@ export async function runDirectorAgent(
 
 /** Crowd Agent: summarizes recent emoji reactions. */
 export async function runCrowdAgent(
-  apiKey: string,
   emojis: string[]
 ): Promise<string> {
   if (emojis.length === 0) return "";
-  const ai = client(apiKey);
+  const ai = client();
   const result = await ai.models.generateContent({
     model: FLASH_MODEL,
     config: { systemInstruction: CROWD_PROMPT },
@@ -109,11 +142,10 @@ export async function runCrowdAgent(
 
 /** Translator Agent: routes a line to a target language (or ISL gloss). */
 export async function runTranslatorAgent(
-  apiKey: string,
   line: string,
   target: string
 ): Promise<string> {
-  const ai = client(apiKey);
+  const ai = client();
   const result = await ai.models.generateContent({
     model: FLASH_MODEL,
     config: { systemInstruction: translatorPrompt(target) },
@@ -140,11 +172,10 @@ If the audio contains no speech / only noise / cannot be understood, output exac
 
 /** Audio → ISL gloss in one Gemini call. */
 export async function runAudioToISL(
-  apiKey: string,
   base64Audio: string,
   mimeType: string
 ): Promise<string> {
-  const ai = client(apiKey);
+  const ai = client();
   const result = await ai.models.generateContent({
     model: FLASH_MODEL,
     config: { systemInstruction: ISL_AUDIO_PROMPT, temperature: 0.2 },

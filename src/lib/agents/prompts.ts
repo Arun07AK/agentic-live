@@ -145,3 +145,20 @@ export const LANGUAGES = {
 } as const;
 
 export type Language = keyof typeof LANGUAGES;
+
+/** The emojis a viewer can send. The room server drops anything else. */
+export const REACTIONS = ["🔥", "😱", "👏", "💀", "🤡", "🇮🇳"];
+
+/** The caster sends every line once in the primary language, then once per broadcast language. */
+export const PRIMARY_BROADCAST_LANG: Language = "hinglish";
+export const BROADCAST_LANGUAGES: readonly Language[] = ["english", "hindi", "tamil"];
+
+/** What a viewer reading `viewerLang` should do with a line that arrives in `lineLang`. */
+export function captionAction(lineLang: string, viewerLang: Language): "show" | "translate" | "ignore" {
+  if (lineLang === viewerLang) return "show";
+  const sentByCaster = BROADCAST_LANGUAGES.includes(viewerLang);
+  return lineLang === PRIMARY_BROADCAST_LANG && !sentByCaster ? "translate" : "ignore";
+}
+
+/** Most Gemini calls one address may make in a minute. A busy booth makes about 115. */
+export const CALLS_PER_MINUTE = 300;

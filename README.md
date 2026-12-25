@@ -114,7 +114,7 @@ The agentic story is **visible**, not invisible.
 
 - **Next.js 16** (App Router, React 19, TypeScript strict)
 - **Tailwind v4** + shadcn/ui
-- **`@google/genai` v1.51** — Gemini 2.5 Flash (vision + sidecars + audio→ISL)
+- **`@google/genai` v1.51** — Gemini 2.5 Flash (vision + sidecars + audio→ISL), called only from the server at `/api/agents/<agent>`, with a limit of 300 calls a minute per address
 - **PartyKit** on Cloudflare Workers — sub-second pub/sub for the watch-party room
 - **Browser SpeechSynthesis** — persona-mapped voices, free, instant, runs entirely client-side
 - **Vaani** — 3D ISL signing avatar, integrated via its `/embed` postMessage protocol
@@ -136,6 +136,13 @@ Open `http://localhost:3000/caster`, click **Start The Booth**, allow camera + m
 Open `http://localhost:3000/viewer/ipl-room` on a phone (same WiFi) to join the watch party.
 
 For phone testing, you need HTTPS — use the deployed Vercel URL or `bunx ngrok http 3000`.
+
+**Who can broadcast:** the first booth to send a line owns the room. Viewers can only react and pick a language. The room is free again two minutes after the booth leaves. There are no accounts, so someone else can take a room name first; the booth then says so, and you pick another name.
+
+### Deploy
+
+1. The site: set `GEMINI_API_KEY` and `NEXT_PUBLIC_PARTYKIT_HOST`. Never give the key a `NEXT_PUBLIC_` name, which would publish it. The old name `NEXT_PUBLIC_GEMINI_API_KEY` is still read, by the server only, until you rename it.
+2. Then the room server: `bunx partykit deploy`. It must come second, because it refuses booths opened from an older version of the site.
 
 ---
 
