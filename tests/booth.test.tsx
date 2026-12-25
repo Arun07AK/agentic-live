@@ -3,7 +3,7 @@ import { Window } from "happy-dom";
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 
-const SPEED = 100; // run the app's timers 100x faster
+const SPEED = 100; // run the app's timers and clock 100x faster
 const win = new Window({
   url: "http://localhost/caster",
   settings: { disableIframePageLoading: true }, // never load the real avatar page
@@ -11,6 +11,15 @@ const win = new Window({
 const realSetTimeout = globalThis.setTimeout;
 const realSetInterval = globalThis.setInterval;
 const sleep = (ms: number) => new Promise((resolve) => realSetTimeout(resolve, ms));
+const realNow = Date.now;
+const began = realNow();
+Date.now = () => began + (realNow() - began) * SPEED;
+
+/** Waits as long as a slow machine needs, up to 4 seconds. */
+async function until(done: () => boolean, message: string) {
+  for (let i = 0; i < 400 && !done(); i++) await sleep(10);
+  assert.ok(done(), message);
+}
 
 class FakeTrack extends EventTarget {
   live = true;
@@ -68,6 +77,7 @@ Object.assign(globalThis, {
 Object.defineProperty(globalThis, "navigator", { value: win.navigator, configurable: true });
 process.env.NEXT_PUBLIC_GEMINI_API_KEY = "test";
 
+const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { default: CasterPage } = await import("../src/app/caster/page");
 
@@ -80,8 +90,10 @@ async function openBooth() {
   win.document.body.append(host);
   const root = createRoot(host as unknown as HTMLElement);
   unmount = () => { root.unmount(); host.remove(); };
-  root.render(<CasterPage />);
-  await sleep(50);
+  // act() waits until the page is listening for the avatar's ready message.
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  await act(async () => root.render(<CasterPage />));
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
   const start = [...host.querySelectorAll("button")].find((b) => b.textContent.includes("START THE BOOTH"));
   return { host, start: () => start!.click() };
 }
@@ -94,16 +106,14 @@ test("signing works when the avatar finishes loading after the booth starts", as
   await sleep(100);
   assert.equal(audioCalls, 0);
   avatarReady();
-  await sleep(400);
-  assert.ok(audioCalls > 0, "no audio was sent for signing");
+  await until(() => audioCalls > 0, "no audio was sent for signing");
 });
 
 test("the microphone and AI calls stop when the picture ends outside the app", async () => {
   const booth = await openBooth();
   avatarReady();
   booth.start();
-  await sleep(300);
-  assert.ok(audioCalls > 0, "the booth never started listening");
+  await until(() => audioCalls > 1, "the booth never kept listening");
   camera.tracks[0].dispatchEvent(new Event("ended"));
   await sleep(100);
   const callsWhenEnded = audioCalls;
