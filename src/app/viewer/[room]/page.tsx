@@ -3,7 +3,6 @@
 import { useEffect, useState, use, useRef } from "react";
 import usePartySocket from "partysocket/react";
 import { LANGUAGES, captionAction, type Language } from "@/lib/agents/prompts";
-import { runTranslatorAgent } from "@/lib/agents/sidecar";
 
 const PARTY_HOST = process.env.NEXT_PUBLIC_PARTYKIT_HOST ?? "127.0.0.1:1999";
 const REACTIONS = ["🔥", "😱", "👏", "💀", "🤡", "🇮🇳"];
@@ -32,6 +31,8 @@ export default function ViewerPage({ params }: { params: Promise<{ room: string 
     }
     setTranslating(true);
     try {
+      // Loaded on first use: only languages the caster does not send need the Gemini SDK.
+      const { runTranslatorAgent } = await import("@/lib/agents/sidecar");
       const translated = await runTranslatorAgent(apiKey, raw.text, LANGUAGES[target]);
       setCaptions((prev) => [...prev.slice(-30), { ...raw, text: translated, lang: target }]);
     } catch {
