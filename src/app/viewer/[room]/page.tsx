@@ -2,6 +2,7 @@
 
 import { useEffect, useState, use, useRef } from "react";
 import usePartySocket from "partysocket/react";
+import { runTranslatorAgent } from "@/lib/agents/client";
 import { LANGUAGES, captionAction, type Language } from "@/lib/agents/prompts";
 
 const PARTY_HOST = process.env.NEXT_PUBLIC_PARTYKIT_HOST ?? "127.0.0.1:1999";
@@ -11,7 +12,6 @@ type Caption = { text: string; lang: string; ts: number; tag?: string };
 
 export default function ViewerPage({ params }: { params: Promise<{ room: string }> }) {
   const { room } = use(params);
-  const apiKey = process.env.NEXT_PUBLIC_GEMINI_API_KEY ?? "";
   const [lang, setLang] = useState<Language>("english");
   const [captions, setCaptions] = useState<Caption[]>([]);
   const [translating, setTranslating] = useState(false);
@@ -25,15 +25,13 @@ export default function ViewerPage({ params }: { params: Promise<{ room: string 
     const target = langRef.current;
     const action = captionAction(raw.lang, target);
     if (action === "ignore") return;
-    if (action === "show" || !apiKey) {
+    if (action === "show") {
       setCaptions((prev) => [...prev.slice(-30), raw]);
       return;
     }
     setTranslating(true);
     try {
-      // Loaded on first use: only languages the caster does not send need the Gemini SDK.
-      const { runTranslatorAgent } = await import("@/lib/agents/sidecar");
-      const translated = await runTranslatorAgent(apiKey, raw.text, LANGUAGES[target]);
+      const translated = await runTranslatorAgent(raw.text, LANGUAGES[target]);
       setCaptions((prev) => [...prev.slice(-30), { ...raw, text: translated, lang: target }]);
     } catch {
       setCaptions((prev) => [...prev.slice(-30), raw]);

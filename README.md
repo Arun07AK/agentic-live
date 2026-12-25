@@ -114,7 +114,7 @@ The agentic story is **visible**, not invisible.
 
 - **Next.js 16** (App Router, React 19, TypeScript strict)
 - **Tailwind v4** + shadcn/ui
-- **`@google/genai` v1.51** — Gemini 2.5 Flash (vision + sidecars + audio→ISL)
+- **`@google/genai` v1.51** — Gemini 2.5 Flash (vision + sidecars + audio→ISL), called only from the server at `/api/agents/<agent>`, with a limit of 300 calls a minute per address
 - **PartyKit** on Cloudflare Workers — sub-second pub/sub for the watch-party room
 - **Browser SpeechSynthesis** — persona-mapped voices, free, instant, runs entirely client-side
 - **Vaani** — 3D ISL signing avatar, integrated via its `/embed` postMessage protocol

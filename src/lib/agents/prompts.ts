@@ -156,3 +156,6 @@ export function captionAction(lineLang: string, viewerLang: Language): "show" | 
   const sentByCaster = BROADCAST_LANGUAGES.includes(viewerLang);
   return lineLang === PRIMARY_BROADCAST_LANG && !sentByCaster ? "translate" : "ignore";
 }
+
+/** Most Gemini calls one address may make in a minute. A busy booth makes about 115. */
+export const CALLS_PER_MINUTE = 300;

@@ -1,4 +1,4 @@
-// Drives the real caster page in a simulated browser, with fake camera, microphone and Gemini.
+// Drives the real caster page in a simulated browser, with fake camera, microphone and server.
 import { Window } from "happy-dom";
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
@@ -69,13 +69,12 @@ Object.assign(globalThis, {
   WebSocket: FakeSocket,
   setTimeout: (f: () => void, ms = 0) => realSetTimeout(f, ms / SPEED),
   setInterval: (f: () => void, ms = 0) => realSetInterval(f, ms / SPEED),
-  fetch: async (_url: unknown, init: { body: string }) => {
-    if (init.body.includes("audio chunk")) audioCalls++;
-    return Response.json({ candidates: [{ content: { parts: [{ text: "FOUR" }] } }] });
+  fetch: async (url: string) => {
+    if (url === "/api/agents/isl") audioCalls++;
+    return Response.json({ result: "FOUR" });
   },
 });
 Object.defineProperty(globalThis, "navigator", { value: win.navigator, configurable: true });
-process.env.NEXT_PUBLIC_GEMINI_API_KEY = "test";
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");

@@ -7,7 +7,6 @@ import { useCamera } from "@/hooks/use-camera";
 import { useScreenCapture } from "@/hooks/use-screen-capture";
 import { useVisionPoll } from "@/lib/gemini/use-vision-poll";
 import {
-  visionPrompt,
   PERSONA_LABELS,
   MODE_LABELS,
   PRIMARY_BROADCAST_LANG,
@@ -21,9 +20,8 @@ import {
   runCrowdAgent,
   runTranslatorAgent,
   runAudioToISL,
-  type StatJSON,
-  type DirectorJSON,
-} from "@/lib/agents/sidecar";
+} from "@/lib/agents/client";
+import type { StatJSON, DirectorJSON } from "@/lib/agents/sidecar";
 import { useAudioCapture } from "@/hooks/use-audio-capture";
 import { VAANI_EMBED_URL, signWithVaani, onVaaniReady, resetVaani } from "@/lib/vaani/bridge";
 import { speak, stopSpeaking, primeTTS, onSpeechStateChange } from "@/lib/audio/tts";
@@ -50,7 +48,6 @@ const AGENT_MODELS: Record<string, string> = {
 };
 
 export default function CasterPage() {
-  const apiKey = process.env.NEXT_PUBLIC_GEMINI_API_KEY ?? "";
   const [room, setRoom] = useState("ipl-room");
   const [persona, setPersona] = useState<Persona>("bhogle");
   const [mode, setMode] = useState<Mode>("screen");
@@ -122,14 +119,14 @@ export default function CasterPage() {
         .map((r) => r.emoji);
 
       const [crowd, _scorePromise] = await Promise.all([
-        runCrowdAgent(apiKey, recentEmojis).catch(() => ""),
+        runCrowdAgent(recentEmojis).catch(() => ""),
         Promise.resolve(),
       ]);
       if (crowd) log("Crowd", "ok", crowd);
 
       let director: DirectorJSON;
       try {
-        director = await runDirectorAgent(apiKey, {
+        director = await runDirectorAgent({
           visionDraft: draft,
           stat: scoreboard,
           crowd,
@@ -158,7 +155,7 @@ export default function CasterPage() {
       );
 
       BROADCAST_LANGUAGES.forEach((lang) => {
-        runTranslatorAgent(apiKey, finalLine, lang)
+        runTranslatorAgent(finalLine, lang)
           .catch(() => "")
           .then((translated) => {
             // Viewers only show their own language, so a failed translation sends the original.
@@ -169,7 +166,7 @@ export default function CasterPage() {
       });
       log("Translator", "ok", `${BROADCAST_LANGUAGES.length} langs broadcasting`);
     },
-    [apiKey, reactions, scoreboard, socket, vaaniReady, log, persona]
+    [reactions, scoreboard, socket, vaaniReady, log, persona]
   );
 
   const captureFrame = useCallback((): string | null => {
@@ -185,8 +182,8 @@ export default function CasterPage() {
   }, []);
 
   const vision = useVisionPoll({
-    apiKey,
-    systemInstruction: visionPrompt(persona, mode),
+    persona,
+    mode,
     getFrame: captureFrame,
     onCommentary: (text) => onVisionTranscript(text, true),
     onError: (msg) => log("Vision", "err", msg.slice(0, 80)),
@@ -207,7 +204,7 @@ export default function CasterPage() {
       if (!b64) return;
       log("Stat", "wait", "OCR scoreboard...");
       try {
-        const stat = await runStatAgent(apiKey, b64);
+        const stat = await runStatAgent(b64);
         setScoreboard(stat);
         log("Stat", "ok", stat.score ?? `confidence ${stat.confidence}`);
       } catch (e) {
@@ -215,7 +212,7 @@ export default function CasterPage() {
       }
     }, STAT_INTERVAL_MS);
     return () => clearInterval(tickStat);
-  }, [stream, vision.state, captureFrame, apiKey, log, mode]);
+  }, [stream, vision.state, captureFrame, log, mode]);
 
   const handleStart = async () => {
     await primeTTS();
@@ -230,7 +227,7 @@ export default function CasterPage() {
         lastVaaniTs.current = now;
         log("ISL Listener", "wait", "transcribing audio...");
         try {
-          const gloss = await runAudioToISL(apiKey, b64, mime);
+          const gloss = await runAudioToISL(b64, mime);
           if (gloss) {
             log("ISL Listener", "ok", gloss);
             signWithVaani(vaaniIframeRef.current, gloss);
