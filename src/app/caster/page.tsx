@@ -24,6 +24,7 @@ import {
 import type { StatJSON, DirectorJSON } from "@/lib/agents/sidecar";
 import { useAudioCapture } from "@/hooks/use-audio-capture";
 import { VAANI_EMBED_URL, signWithVaani, onVaaniReady, resetVaani } from "@/lib/vaani/bridge";
+import { casterSecret } from "@/lib/caster-secret";
 import { speak, stopSpeaking, primeTTS, onSpeechStateChange } from "@/lib/audio/tts";
 
 const PARTY_HOST =
@@ -59,6 +60,7 @@ export default function CasterPage() {
   const vaaniReadyRef = useRef(false);
   const [shareToast, setShareToast] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [roomTaken, setRoomTaken] = useState(false);
 
   useEffect(() => {
     const off = onSpeechStateChange(setIsSpeaking);
@@ -87,9 +89,12 @@ export default function CasterPage() {
   const socket = usePartySocket({
     host: PARTY_HOST,
     room,
+    query: () => ({ caster: casterSecret() }),
+    onOpen: () => setRoomTaken(false),
     onMessage(e) {
       try {
         const msg = JSON.parse(e.data);
+        if (msg.type === "booth") setRoomTaken(!msg.live);
         if (msg.type === "reaction") {
           setReactions((prev) => [...prev.slice(-50), { emoji: msg.emoji, ts: msg.ts }]);
         }
@@ -401,6 +406,12 @@ export default function CasterPage() {
           </div>
         </div>
       </div>
+
+      {roomTaken && (
+        <p role="alert" className="mx-4 mt-4 px-4 py-3 rounded-md border border-red-500/40 bg-red-500/15 text-sm text-red-300">
+          Another booth is live in the room “{room}”, so viewers do not get your lines. Type a different room name above.
+        </p>
+      )}
 
       {/* MAIN GRID */}
       <div className="grid grid-cols-12 gap-4 p-4">

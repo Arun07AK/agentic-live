@@ -42,8 +42,13 @@ class FakeRecorder {
     this.onstop?.();
   }
 }
+let sockets: FakeSocket[] = []; // the open page's connections to its room
 class FakeSocket extends EventTarget {
   readyState = 1;
+  constructor(readonly url: string) {
+    super();
+    sockets.push(this);
+  }
   send() {}
   close() {}
 }
@@ -51,9 +56,11 @@ class FakeSocket extends EventTarget {
 let camera: FakeStream;
 let microphone: FakeStream;
 let audioCalls = 0;
+let shared: { url: string }[] = [];
 
 Object.defineProperty(win.HTMLMediaElement.prototype, "srcObject", { set() {}, configurable: true });
 Object.assign(win.navigator, {
+  share: async (invite: { url: string }) => { shared.push(invite); },
   mediaDevices: {
     getUserMedia: async (c: { audio: unknown }) => (c.audio ? (microphone = new FakeStream()) : (camera = new FakeStream())),
   },
@@ -85,6 +92,7 @@ afterEach(() => unmount());
 
 async function openBooth() {
   audioCalls = 0;
+  sockets = [];
   const host = win.document.createElement("div");
   win.document.body.append(host);
   const root = createRoot(host as unknown as HTMLElement);
@@ -93,8 +101,8 @@ async function openBooth() {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   await act(async () => root.render(<CasterPage />));
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
-  const start = [...host.querySelectorAll("button")].find((b) => b.textContent.includes("START THE BOOTH"));
-  return { host, start: () => start!.click() };
+  const press = (label: string) => [...host.querySelectorAll("button")].find((b) => b.textContent.includes(label))!.click();
+  return { host, press, start: () => press("START THE BOOTH") };
 }
 const avatarReady = () =>
   win.dispatchEvent(new win.MessageEvent("message", { data: { type: "vaani.embed-ready" } }));
@@ -119,4 +127,28 @@ test("the microphone and AI calls stop when the picture ends outside the app", a
   await sleep(400);
   assert.equal(audioCalls, callsWhenEnded);
   assert.equal(microphone.tracks[0].live, false);
+});
+
+test("the booth proves itself to the room, and the invite never carries that proof", async () => {
+  const booth = await openBooth();
+  await until(() => sockets.length > 0, "the booth never connected to its room");
+  const secret = new URL(sockets[0].url).searchParams.get("caster")!;
+  assert.match(secret, /^[0-9a-f]{32}$/);
+  shared = [];
+  booth.press("SHARE INVITE");
+  await until(() => shared.length > 0, "nothing was shared");
+  assert.equal(shared[0].url, "http://localhost/viewer/ipl-room");
+  assert.ok(!booth.host.innerHTML.includes(secret), "the secret is on the page");
+});
+
+test("a booth is told when another booth has the room", async () => {
+  const booth = await openBooth();
+  await until(() => sockets.length > 0, "the booth never connected to its room");
+  const roomSays = (live: boolean) =>
+    sockets[0].dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "booth", live }) }));
+  const warning = () => booth.host.querySelector("[role=alert]")?.textContent ?? "";
+  roomSays(false);
+  await until(() => warning().includes("Another booth is live"), "no warning was shown");
+  roomSays(true);
+  await until(() => warning() === "", "the warning stayed");
 });

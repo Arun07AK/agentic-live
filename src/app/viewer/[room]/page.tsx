@@ -3,10 +3,9 @@
 import { useEffect, useState, use, useRef } from "react";
 import usePartySocket from "partysocket/react";
 import { runTranslatorAgent } from "@/lib/agents/client";
-import { LANGUAGES, captionAction, type Language } from "@/lib/agents/prompts";
+import { LANGUAGES, REACTIONS, captionAction, type Language } from "@/lib/agents/prompts";
 
 const PARTY_HOST = process.env.NEXT_PUBLIC_PARTYKIT_HOST ?? "127.0.0.1:1999";
-const REACTIONS = ["🔥", "😱", "👏", "💀", "🤡", "🇮🇳"];
 
 type Caption = { text: string; lang: string; ts: number; tag?: string };
 

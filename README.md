@@ -137,6 +137,13 @@ Open `http://localhost:3000/viewer/ipl-room` on a phone (same WiFi) to join the 
 
 For phone testing, you need HTTPS — use the deployed Vercel URL or `bunx ngrok http 3000`.
 
+**Who can broadcast:** the first booth to send a line owns the room. Viewers can only react and pick a language. The room is free again two minutes after the booth leaves. There are no accounts, so someone else can take a room name first; the booth then says so, and you pick another name.
+
+### Deploy
+
+1. The site: set `GEMINI_API_KEY` and `NEXT_PUBLIC_PARTYKIT_HOST`. Never give the key a `NEXT_PUBLIC_` name, which would publish it. The old name `NEXT_PUBLIC_GEMINI_API_KEY` is still read, by the server only, until you rename it.
+2. Then the room server: `bunx partykit deploy`. It must come second, because it refuses booths opened from an older version of the site.
+
 ---
 
 ## Demo script (90 seconds, for judges)

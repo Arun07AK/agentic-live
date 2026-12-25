@@ -146,6 +146,9 @@ export const LANGUAGES = {
 
 export type Language = keyof typeof LANGUAGES;
 
+/** The emojis a viewer can send. The room server drops anything else. */
+export const REACTIONS = ["🔥", "😱", "👏", "💀", "🤡", "🇮🇳"];
+
 /** The caster sends every line once in the primary language, then once per broadcast language. */
 export const PRIMARY_BROADCAST_LANG: Language = "hinglish";
 export const BROADCAST_LANGUAGES: readonly Language[] = ["english", "hindi", "tamil"];
