@@ -6,7 +6,7 @@ export type AudioCaptureState = "idle" | "recording" | "error";
 
 export type UseAudioCaptureResult = {
   state: AudioCaptureState;
-  error: string | null;
+  error: unknown; // why the microphone did not start, when state is "error"
   start: (onChunk: (base64: string, mimeType: string) => void) => Promise<void>;
   stop: () => void;
 };
@@ -22,7 +22,7 @@ const CHUNK_INTERVAL_MS = 6000;
  */
 export function useAudioCapture(): UseAudioCaptureResult {
   const [state, setState] = useState<AudioCaptureState>("idle");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -117,8 +117,7 @@ export function useAudioCapture(): UseAudioCaptureResult {
       startRecorderCycle(mime);
     } catch (e) {
       if (attemptRef.current !== attempt) return;
-      const msg = e instanceof Error ? e.message : String(e);
-      setError(msg);
+      setError(e);
       setState("error");
     }
   }, [startRecorderCycle]);

@@ -59,6 +59,7 @@ class FakeSocket extends EventTarget {
 let camera: FakeStream;
 let microphone: FakeStream;
 let cameraError: Error | null = null; // set to make the browser refuse the camera
+let microphoneError: Error | null = null;
 let microphoneAsked = false;
 let microphonePrompt: Promise<void> | null = null; // set to leave the permission question open
 let audioCalls = 0;
@@ -82,6 +83,7 @@ Object.assign(win.navigator, {
       if (c.audio) {
         microphoneAsked = true;
         await microphonePrompt;
+        if (microphoneError) throw microphoneError;
         return (microphone = new FakeStream());
       }
       if (cameraError) throw cameraError;
@@ -267,4 +269,20 @@ test("the home page clock shows Indian time to a visitor anywhere", async () => 
     if (before) process.env.TZ = before;
     else delete process.env.TZ;
   }
+});
+
+test("a refused microphone is explained while the commentary goes on, until Stop", async () => {
+  const booth = await openBooth();
+  const warning = () => booth.host.querySelector("[role=alert]")?.textContent ?? "";
+  microphoneError = new DOMException("Permission denied", "NotAllowedError");
+  output = [];
+  booth.start();
+  await until(() => warning().includes("microphone is blocked"), "nothing was shown").finally(() => { microphoneError = null; });
+  await until(() => output.some((line) => line.startsWith("sent")), "the commentary stopped too");
+  booth.press("STOP");
+  await until(() => warning() === "", "the message stayed after Stop");
+  booth.start();
+  await until(() => booth.host.textContent.includes("STOP"), "the booth did not start again");
+  await sleep(100);
+  assert.equal(warning(), "");
 });

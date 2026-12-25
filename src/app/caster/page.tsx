@@ -50,9 +50,18 @@ const AGENT_MODELS: Record<string, string> = {
   "ISL Listener": "live-2.5",
 };
 
-/** Why the picture did not start, in words the person at the booth can act on. */
-function startProblem(source: "camera" | "screen", e: unknown): string {
+/** Why the picture or the sound did not start, in words the person at the booth can act on. */
+function startProblem(source: "camera" | "screen" | "microphone", e: unknown): string {
   const { name, message } = e instanceof Error ? e : { name: "", message: String(e) };
+  if (source === "microphone") {
+    const why =
+      name === "NotAllowedError"
+        ? "The microphone is blocked. Allow it for this site in your browser, then press Stop and Start again."
+        : name === "NotFoundError"
+          ? "No microphone was found."
+          : `The microphone did not start: ${message}.`;
+    return `${why} The commentary goes on, but the avatar cannot sign the match sound.`;
+  }
   if (name === "NotAllowedError")
     return source === "camera"
       ? "The camera is blocked. Allow it for this site in your browser, then press Start again."
@@ -437,6 +446,7 @@ export default function CasterPage() {
       </div>
 
       {startError && <Warning>{startError}</Warning>}
+      {audio.state === "error" && <Warning>{startProblem("microphone", audio.error)}</Warning>}
       {roomTaken && (
         <Warning>
           Another booth is live in the room “{room}”, so viewers do not get your lines. Type a different room name above.
